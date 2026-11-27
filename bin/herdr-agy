@@ -195,12 +195,13 @@ cmd_up() {
       --worker-mode) worker_mode="$2"; shift 2 ;;
       --label) label="$2"; shift 2 ;;
       --boot-main) boot_main="1"; shift ;;
+      --no-boot-main) boot_main="0"; shift ;;
       --tui) ui_mode="tui"; shift ;;
       --headless) ui_mode="headless"; shift ;;
       --gui) ui_mode="gui"; shift ;;
       --dry-run) DRY_RUN="1"; shift ;;
       -h|--help)
-        printf 'Usage: herdr-agy up [--project <dir>] [--profile <name>] [--worker-mode batch|interactive] [--label <name>] [--tui|--gui|--headless] [--boot-main] [--dry-run]\n'
+        printf 'Usage: herdr-agy up [--project <dir>] [--profile <name>] [--worker-mode batch|interactive] [--label <name>] [--tui|--gui|--headless] [--boot-main|--no-boot-main] [--dry-run]\n'
         return 0
         ;;
       *) die "Unknown option for up: $1" ;;

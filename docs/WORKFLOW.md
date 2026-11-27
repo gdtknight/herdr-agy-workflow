@@ -34,7 +34,7 @@
 ## 2. 실행 모드 (`tui` vs `gui` vs `headless` vs `bind`)
 
 - **자동 감지 우선순위**: 로컬 데스크톱 `herdr-app` 실행 중(SSH·TUI 내부 아님) → `gui` / `herdr` CLI 가용 → `tui` / `herdr-app` 미실행 상태 자동 기동 성공 → `gui` / 그 외 → `headless`(`hc` 단독).
-- **`run` 단일 진입점 자동 셋업**: 활성 `.herdr/workspace.json`이 없으면 `herdr-agy run`이 자동으로 `cmd_up`을 호출해 프로젝트 디렉토리 기준 7개 역할 워크스페이스 생성. `--task` 미지정 시 `task-YYYYMMDD-HHMMSS` 자동 생성. `--goal` 미지정 시 `tui` 모드는 `exec herdr`로 Herdr TUI 화면 즉시 진입(`$HERDR_PANE_ID` 내부에서는 포커스 전환만 수행), `gui` 모드는 Space/`main` 탭 포커스, `headless` 모드는 `hc attach --history 30` 진입(`--no-attach`로 생략 가능).
+- **`run` 단일 진입점 자동 셋업**: 활성 `.herdr/workspace.json`이 없으면 `herdr-agy run`이 자동으로 `cmd_up`을 호출해 프로젝트 디렉토리 기준 7개 역할 워크스페이스 생성. `--task` 미지정 시 `task-YYYYMMDD-HHMMSS` 자동 생성. `--goal` 미지정 시 기본적으로 `main` 탭에 대화형 `agy` 오케스트레이터를 자동 기동(`--no-boot-main`으로 일반 셸 유지 가능)하며, `tui` 모드는 `exec herdr`로 Herdr TUI 화면 즉시 진입(`$HERDR_PANE_ID` 내부에서는 포커스 전환만 수행), `gui` 모드는 Space/`main` 탭 포커스, `headless` 모드는 `hc attach --history 30` 진입(`--no-attach`로 생략 가능).
 - **`up` (`ui_mode: tui`, `runtime: herdr-tui`)**: `herdr server` 자동 기동 후 `herdr workspace create` 및 `herdr tab create`로 7개 탭 생성. `down` 시 `herdr workspace close` 호출. (`herdr-agy install-herdr-config --preset tmux` 또는 `install.sh --herdr-preset tmux`로 [tmux.toml](../presets/herdr-tui/tmux.toml) 키맵 적용, 기존 `config.toml` 자동 `.bak.<timestamp>` 백업 및 `herdr server reload-config` 수행.)
 - **`up` (`ui_mode: headless`, `runtime: herdr-core`)**: `hc server status` 확인(미실행 시 `hc server start`) 후 `hc run --bg --json`으로 백그라운드 터미널 생성. `down` 시 `hc kill` + `hc rm` 정리.
 - **`up` (`ui_mode: gui`, `runtime: herdr-core`)**: `herdr-app` 자동 기동 후 Space와 역할 탭 생성(`owned: true`). `down` 시 Space 종료.

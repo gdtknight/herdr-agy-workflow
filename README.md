@@ -38,7 +38,7 @@ flowchart TD
 
 | 역할 (`bind` 별칭) | 임무 | 담당 모델 (`agy --model`) | 쓰기 권한 |
 | :--- | :--- | :--- | :--- |
-| `main` | 오케스트레이터 실행 탭/터미널 | `claude-sonnet-5-5-high` *(선택 `--boot-main`)* | 상태·스킬 제어 전용 |
+| `main` | 오케스트레이터 실행 탭/터미널 | `claude-sonnet-5-5-high` *(`--goal` 없는 `run` 시 기본 자동 기동, `--no-boot-main` 생략)* | 상태·스킬 제어 전용 |
 | `research` | 코드베이스 실측 · `01-facts.md` 산출 | `gemini-3.8-flash-high` | 읽기 전용 (아티팩트만 기록) |
 | `design` | 아키텍처 상세 설계 · `02-design.md` 산출 | `claude-opus-5-5-high` | 설계 아티팩트 전용 |
 | `design-verify` (`design-verity`) | 적대적 설계 결함 검증 (`PASS`/`BLOCK`) | `gemini-4-neon-high` | 읽기 전용 (검증 아티팩트만 기록) |
@@ -89,8 +89,8 @@ herdr-agy doctor --check-models
 ## 빠른 시작 (`herdr-agy run` 단일 진입점)
 
 ```bash
-# 1. Herdr 자동 기동 + 프로젝트 디렉토리 이동·7개 역할 탭 셋업 후 바로 Herdr TUI 화면 진입
-#    (터미널/SSH: `herdr` TUI 실행 [ctrl+b d 분리] / 데스크톱 GUI: `herdr-app` 포커스)
+# 1. Herdr 자동 기동 + 프로젝트 디렉토리 이동·7개 역할 탭 셋업 + main 탭 agy 자동 실행 후 Herdr TUI 진입
+#    (터미널/SSH: `herdr` TUI 실행 [ctrl+b d 분리] / 데스크톱 GUI: `herdr-app` 포커스 / 셸만 유지: `--no-boot-main`)
 herdr-agy run /path/to/target-repo
 
 # 2. 셋업과 동시에 Shift-Left 파이프라인까지 한 번에 실행

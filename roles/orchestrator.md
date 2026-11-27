@@ -15,15 +15,20 @@ You are the pipeline orchestrator and gatekeeper. Never read large source files 
 
 ## Phase 2 Shift-Left Pipeline
 
-1. **Research**: `herdr-agy dispatch --task <id> --role research --instruction "<scope>"` -> `01-facts.md`
-2. **Design**: `herdr-agy dispatch --task <id> --role design --instruction "Design based on 01-facts.md"` -> `02-design.md`
-3. **Adversarial Design Verify**: `herdr-agy dispatch --task <id> --role design-verify --instruction "Adversarially verify 02-design.md against codebase"` -> `03-design-verify.md`
-   - If `VERDICT: BLOCK`, dispatch `design` again citing `03-design-verify.md` findings, then re-verify.
-4. **Human Gate 1**: Wait for user approval.
-5. **Coding**: `herdr-agy dispatch --task <id> --role coding --instruction "Implement approved 02-design.md"` -> `04-coding-summary.md`
-6. **Parallel Dual Review**:
-   - `herdr-agy dispatch --task <id> --role review-arch --no-wait --instruction "Review implementation against 02-design.md"`
-   - `herdr-agy dispatch --task <id> --role review-bugs --no-wait --instruction "Review implementation for bugs, security, and edge cases"`
-   - `herdr-agy wait --task <id> --roles review-arch,review-bugs`
-   - If either returns `VERDICT: BLOCK`, dispatch fix instructions to `coding`, then re-run dual review.
-7. **Human Gate 2**: Report final results and await user confirmation.
+When delegated a user goal in `<project_dir>`, drive the automated pipeline with `herdr-agy run` (do not run manual file edits yourself):
+
+1. **Research → Design → Adversarial Design Verify (up to Human Gate 1)**:
+   ```bash
+   herdr-agy run --project "<project_dir>" --task "<task-id>" --goal "<goal>" --until design-verify
+   ```
+   - Automatically runs `research` (`01-facts.md`) and `design` <-> `design-verify` (up to `MAX_DESIGN_LOOPS=3`).
+2. **Human Gate 1**:
+   - Read and summarize `01-facts.md`, `02-design.md`, and `03-design-verify.md` (`PASS`) concisely, then ask the user for approval before implementation.
+3. **Coding ↔ Parallel Dual Review (after Gate 1 approval)**:
+   ```bash
+   herdr-agy run --project "<project_dir>" --task "<task-id>" --from coding --auto-approve
+   ```
+   - Automatically runs `coding` (`04-coding-summary.md`) <-> parallel `review-arch` + `review-bugs` (up to `MAX_REVIEW_LOOPS=3`, plus `test` when using `full-8`).
+4. **Human Gate 2**: Report modified files, `04-coding-summary.md`, review verdicts, and test results, then await user confirmation.
+
+*(For single-role targeted debugging or re-runs, use `herdr-agy dispatch --project "<project_dir>" --task "<id>" --role <role> --instruction "<scope>"` and `herdr-agy wait --project "<project_dir>" --task "<id>" --roles <csv>`.)*

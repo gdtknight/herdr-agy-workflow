@@ -47,7 +47,7 @@ cmd_run() {
   local profile_opt=""
   local ui_mode_opt=""
   local label_opt=""
-  local boot_main="0"
+  local boot_main=""
   local no_attach="0"
 
   while [ "$#" -gt 0 ]; do
@@ -59,6 +59,7 @@ cmd_run() {
       --gui) ui_mode_opt="gui"; shift ;;
       --label) label_opt="$2"; shift 2 ;;
       --boot-main) boot_main="1"; shift ;;
+      --no-boot-main) boot_main="0"; shift ;;
       --no-attach) no_attach="1"; shift ;;
       --task) task_id="$2"; shift 2 ;;
       --goal) goal="$2"; shift 2 ;;
@@ -80,7 +81,8 @@ Options:
   --profile <name>        Workspace profile on auto-setup: shift-left|mvp-4|full-8 (default: shift-left)
   --tui | --gui | --headless  Force Herdr TUI, herdr-app GUI, or headless hc-only mode on auto-setup
   --label <name>       Space/session label on auto-setup (default: project directory name)
-  --boot-main          Also boot interactive agy orchestrator in main tab on auto-setup
+  --boot-main          Boot interactive agy orchestrator in main tab (default when --goal is omitted)
+  --no-boot-main       Keep main tab as a plain shell without booting interactive agy
   --no-attach          Do not auto-attach to Herdr main terminal in headless mode when --goal is omitted
   --task <id>          Task id (auto-generated if omitted)
   --goal "<text>"      Task goal to run Shift-Left pipeline immediately
@@ -118,13 +120,21 @@ EOF
 
   if [ ! -f "$ws_file" ]; then
     log_info "No active workspace in $project_dir; launching Herdr and setting up workspace..."
+    local effective_boot_main="$boot_main"
+    if [ -z "$effective_boot_main" ]; then
+      if [ -z "$goal" ] && [ -z "$goal_file" ] && [ -z "$task_id" ] && [ "$from_stage" = "research" ]; then
+        effective_boot_main="1"
+      else
+        effective_boot_main="0"
+      fi
+    fi
     set -- --project "$project_dir"
     if [ -n "$profile_opt" ]; then set -- "$@" --profile "$profile_opt"; fi
     if [ "$ui_mode_opt" = "tui" ]; then set -- "$@" --tui; fi
     if [ "$ui_mode_opt" = "headless" ]; then set -- "$@" --headless; fi
     if [ "$ui_mode_opt" = "gui" ]; then set -- "$@" --gui; fi
     if [ -n "$label_opt" ]; then set -- "$@" --label "$label_opt"; fi
-    if [ "$boot_main" = "1" ]; then set -- "$@" --boot-main; fi
+    if [ "$effective_boot_main" = "1" ]; then set -- "$@" --boot-main; fi
     if [ "$DRY_RUN" = "1" ]; then set -- "$@" --dry-run; fi
     cmd_up "$@"
 

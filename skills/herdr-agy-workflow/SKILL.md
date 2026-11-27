@@ -14,7 +14,7 @@ Run the **Phase 2 Shift-Left (1 Orchestrator + 6 Specialists = 7 Tabs)** pipelin
 ```bash
 # 1. One-shot: auto-launch Herdr, setup workspace in <dir>, and run pipeline or open Herdr TUI
 herdr-agy run <dir> --goal "<task goal>"
-# Without --goal: opens Herdr TUI (`herdr`), focuses GUI Space/main tab, or attaches to `hc` main terminal:
+# Without --goal: auto-boots orchestrator `agy` in `main` tab (`--no-boot-main` to keep plain shell) and opens Herdr TUI/GUI:
 herdr-agy run <dir>
 
 # 2. Optional explicit workspace setup or GUI Space binding

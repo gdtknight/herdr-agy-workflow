@@ -650,8 +650,9 @@ assert_eq "7" "$(jq -r '.panes | length' "$TMP_PROJ_AUTOGUI/.herdr/workspace.jso
 printf '=== 13. Herdr TUI Mode (herdr.dev/tui) Auto-Server, Workspace, Direct Launch & Pipeline ===\n'
 MOCK_BIN_TUI="$TMP_DIR/mock_bin_tui"
 TMP_PROJ_TUI="$TMP_DIR/proj_tui"
+TMP_PROJ_TUI_NOBOOT="$TMP_DIR/proj_tui_noboot"
 TMP_PROJ_TUI_PIPE="$TMP_DIR/proj_tui_pipe"
-mkdir -p "$MOCK_BIN_TUI" "$TMP_PROJ_TUI" "$TMP_PROJ_TUI_PIPE"
+mkdir -p "$MOCK_BIN_TUI" "$TMP_PROJ_TUI" "$TMP_PROJ_TUI_NOBOOT" "$TMP_PROJ_TUI_PIPE"
 printf '0\n' > "$MOCK_STATE/tui_seq"
 
 ln -sf "$MOCK_BIN/agy" "$MOCK_BIN_TUI/agy"
@@ -794,10 +795,15 @@ assert_file_exists "$MOCK_STATE/tui_server_up" "Herdr TUI server was auto-starte
 assert_contains "$MOCK_STATE/herdr_tui.log" "workspace create" "Herdr TUI created workspace"
 assert_contains "$MOCK_STATE/herdr_tui.log" "tab create --workspace w1" "Herdr TUI created specialist tabs"
 assert_contains "$MOCK_STATE/herdr_tui.log" "TUI_LAUNCH" "Herdr TUI launched exec herdr"
+assert_contains "$MOCK_STATE/tui_pane_w1_p1.out" "agy --model 'claude-sonnet-5-5-high' --mode 'accept-edits'" "herdr-agy run without --goal auto-booted main agy orchestrator"
 assert_file_exists "$TMP_PROJ_TUI/.herdr/workspace.json" "TUI run created workspace.json"
 assert_eq "herdr-tui" "$(jq -r '.runtime' "$TMP_PROJ_TUI/.herdr/workspace.json")" "TUI run recorded runtime=herdr-tui"
 assert_eq "tui" "$(jq -r '.ui_mode' "$TMP_PROJ_TUI/.herdr/workspace.json")" "TUI run recorded ui_mode=tui"
 assert_eq "7" "$(jq -r '.panes | length' "$TMP_PROJ_TUI/.herdr/workspace.json")" "TUI run provisioned 7 tabs"
+
+HOME="$TMP_HOME_HL" HERDR_AGY_FORCE_ATTACH=1 PATH="$TUI_PATH" "$CLI" run "$TMP_PROJ_TUI_NOBOOT" --no-boot-main </dev/null >/dev/null
+assert_eq "0" "$?" "herdr-agy run --no-boot-main exits 0"
+assert_not_contains "$MOCK_STATE/tui_pane_w1_p1.out" "agy --model 'claude-sonnet-5-5-high'" "herdr-agy run --no-boot-main kept main tab as plain shell"
 
 tui_launch_before=$(grep -c '^TUI_LAUNCH$' "$MOCK_STATE/herdr_tui.log" || true)
 tui_inside_out=$(HOME="$TMP_HOME_HL" HERDR_PANE_ID="w1:p1" HERDR_AGY_FORCE_ATTACH=1 PATH="$TUI_PATH" "$CLI" run "$TMP_PROJ_TUI" </dev/null)
