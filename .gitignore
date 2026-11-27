@@ -2,3 +2,5 @@
 .herdr/
 *.tmp
 *.log
+!bin/
+!bin/**
