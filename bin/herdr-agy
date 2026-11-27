@@ -51,6 +51,7 @@ Commands:
   install-bin        Symlink herdr-agy into ~/.local/bin
   install-skill      Install herdr-agy-workflow skill for Antigravity
   install-templates  Install hc role templates into ~/.config/herdr-core/templates
+  install-herdr-config  Apply a Herdr TUI config.toml preset (e.g. --preset tmux)
   install-all        Run install-bin, install-skill, and install-templates
   help               Show this help message
 EOF
@@ -1165,6 +1166,80 @@ cmd_install_templates() {
   done
 }
 
+cmd_install_herdr_config() {
+  local preset="tmux"
+  local list_only="0"
+  local dest="${HOME}/.config/herdr/config.toml"
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --preset) preset="$2"; shift 2 ;;
+      --list) list_only="1"; shift ;;
+      --dest) dest="$2"; shift 2 ;;
+      --dry-run) DRY_RUN="1"; shift ;;
+      -h|--help)
+        printf 'Usage: herdr-agy install-herdr-config [--preset <name>] [--list] [--dest <path>] [--dry-run]\n'
+        return 0
+        ;;
+      *) die "Unknown option for install-herdr-config: $1" ;;
+    esac
+  done
+
+  local presets_dir="$REPO_ROOT/presets/herdr-tui"
+  [ -d "$presets_dir" ] || die "Presets directory missing: $presets_dir"
+
+  if [ "$list_only" = "1" ]; then
+    local f
+    for f in "$presets_dir"/*.toml; do
+      if [ -f "$f" ]; then
+        basename "$f" .toml
+      fi
+    done
+    return 0
+  fi
+
+  local src="$presets_dir/${preset}.toml"
+  if [ ! -f "$src" ]; then
+    local avail="" f
+    for f in "$presets_dir"/*.toml; do
+      if [ -f "$f" ]; then
+        avail="${avail:+$avail, }$(basename "$f" .toml)"
+      fi
+    done
+    die "Unknown Herdr TUI preset '$preset' (available: ${avail:-none})"
+  fi
+
+  if [ "$DRY_RUN" = "1" ]; then
+    if [ -f "$dest" ]; then
+      log_info "[dry-run] Would back up $dest and apply preset '$preset' ($src) -> $dest"
+    else
+      log_info "[dry-run] Would install preset '$preset' ($src) -> $dest"
+    fi
+    return 0
+  fi
+
+  mkdir -p "$(dirname "$dest")"
+  if [ -f "$dest" ]; then
+    if cmp -s "$src" "$dest"; then
+      printf "Herdr TUI config already matches preset '%s': %s\n" "$preset" "$dest"
+    else
+      local bak
+      bak="${dest}.bak.$(date -u +%Y%m%d%H%M%S)"
+      cp "$dest" "$bak"
+      printf 'Backed up existing config to %s\n' "$bak"
+      cp "$src" "$dest"
+      printf "Applied Herdr TUI preset '%s' -> %s\n" "$preset" "$dest"
+    fi
+  else
+    cp "$src" "$dest"
+    printf "Applied Herdr TUI preset '%s' -> %s\n" "$preset" "$dest"
+  fi
+
+  if command -v herdr >/dev/null 2>&1 && herdr workspace list >/dev/null 2>&1; then
+    herdr server reload-config >/dev/null 2>&1 && printf 'Reloaded running Herdr TUI server config.\n' || true
+  fi
+}
+
 cmd_install_all() {
   cmd_install_bin
   cmd_install_skill
@@ -1193,6 +1268,7 @@ main() {
     install-bin) cmd_install_bin "$@" ;;
     install-skill) cmd_install_skill "$@" ;;
     install-templates) cmd_install_templates "$@" ;;
+    install-herdr-config) cmd_install_herdr_config "$@" ;;
     install-all) cmd_install_all "$@" ;;
     help|-h|--help) usage ;;
     *)

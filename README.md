@@ -62,6 +62,9 @@ curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/i
 # herdr-core (hc)까지 함께 설치
 curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash -s -- --with-hc
 
+# Herdr TUI tmux 단축키 프리셋 함께 적용 (`ctrl+a` / `|` / `-` / `H/J/K/L` / `m`)
+curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash -s -- --herdr-preset tmux
+
 # 사전 드라이런 (디스크 변경 없음)
 curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash -s -- --dry-run
 
@@ -76,6 +79,8 @@ curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/i
 git clone https://github.com/gdtknight/herdr-agy-workflow.git ~/herdr-agy-workflow
 cd ~/herdr-agy-workflow
 ./install.sh
+herdr-agy install-herdr-config --list           # 사용 가능한 Herdr TUI 키맵 프리셋 조회
+herdr-agy install-herdr-config --preset tmux    # tmux 호환 ~/.config/herdr/config.toml 적용
 herdr-agy doctor --check-models
 ```
 

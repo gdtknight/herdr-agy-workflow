@@ -24,6 +24,7 @@ WITH_HC=false
 SKIP_AGY=false
 SKIP_DOCTOR=false
 INSTALLED_AGY_NOW=false
+HERDR_PRESET=""
 
 log_info() { printf '[INFO] %s\n' "$*"; }
 log_ok()   { printf '[OK]   %s\n' "$*"; }
@@ -41,13 +42,15 @@ Remote One-Line Quickstart:
   curl -fsSL ${raw_url} | bash -s -- --dry-run
   curl -fsSL ${raw_url} | bash -s -- --skip-herdr
   curl -fsSL ${raw_url} | bash -s -- --skip-agy
+  curl -fsSL ${raw_url} | bash -s -- --herdr-preset tmux
 
 Options:
-  -n, --dry-run     Preview planned actions without modifying files or installing packages
-  --skip-herdr      Skip automatic installation of Herdr TUI (herdr)
-  --with-hc         Also install herdr-core (hc) for GUI / headless hc-only mode
-  --skip-agy        Skip automatic installation of Antigravity CLI (agy)
-  --skip-doctor     Skip final 'herdr-agy doctor --warn-only' check
+  -n, --dry-run          Preview planned actions without modifying files or installing packages
+  --skip-herdr           Skip automatic installation of Herdr TUI (herdr)
+  --with-hc              Also install herdr-core (hc) for GUI / headless hc-only mode
+  --skip-agy             Skip automatic installation of Antigravity CLI (agy)
+  --herdr-preset <name>  Apply a Herdr TUI config.toml preset (e.g. tmux)
+  --skip-doctor          Skip final 'herdr-agy doctor --warn-only' check
   --branch <name>   Git branch to clone/pull (default: ${HERDR_AGY_BRANCH})
   --dir <path>      Target clone directory for remote install (default: ${HERDR_AGY_DIR})
   -h, --help        Show this help message and exit
@@ -61,6 +64,11 @@ parse_args() {
       --skip-herdr) SKIP_HERDR=true; shift ;;
       --with-hc) WITH_HC=true; shift ;;
       --skip-agy) SKIP_AGY=true; shift ;;
+      --herdr-preset)
+        [ "$#" -ge 2 ] || die "--herdr-preset requires a value"
+        HERDR_PRESET="$2"
+        shift 2
+        ;;
       --skip-doctor) SKIP_DOCTOR=true; shift ;;
       --branch)
         [ "$#" -ge 2 ] || die "--branch requires a value"
@@ -120,6 +128,9 @@ bootstrap_remote_repo() {
       fi
     fi
     log_dry "Would run ${HERDR_AGY_DIR}/bin/herdr-agy install-all"
+    if [ -n "$HERDR_PRESET" ]; then
+      log_dry "Would apply Herdr TUI config preset '${HERDR_PRESET}' to ${HOME}/.config/herdr/config.toml"
+    fi
     exit 0
   fi
 
@@ -144,6 +155,9 @@ bootstrap_remote_repo() {
   fi
   if [ "$SKIP_AGY" = true ]; then
     set -- "$@" --skip-agy
+  fi
+  if [ -n "$HERDR_PRESET" ]; then
+    set -- "$@" --herdr-preset "$HERDR_PRESET"
   fi
   if [ "$SKIP_DOCTOR" = true ]; then
     set -- "$@" --skip-doctor
@@ -278,10 +292,16 @@ install_local() {
     log_dry "Would symlink ${HOME}/.local/bin/herdr-agy -> $cli"
     log_dry "Would symlink ${HOME}/.gemini/config/skills/herdr-agy-workflow/SKILL.md -> $REPO_DIR/skills/herdr-agy-workflow/SKILL.md"
     log_dry "Would install hc role templates into ${HOME}/.config/herdr-core/templates/"
+    if [ -n "$HERDR_PRESET" ]; then
+      log_dry "Would apply Herdr TUI config preset '${HERDR_PRESET}' to ${HOME}/.config/herdr/config.toml"
+    fi
     return 0
   fi
 
   "$cli" install-all
+  if [ -n "$HERDR_PRESET" ]; then
+    "$cli" install-herdr-config --preset "$HERDR_PRESET"
+  fi
 
   if [ -d "${HOME}/.local/bin" ]; then
     case ":${ORIG_PATH}:" in

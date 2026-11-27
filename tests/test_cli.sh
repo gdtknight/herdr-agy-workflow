@@ -819,5 +819,43 @@ assert_contains "$TMP_DIR/tui_logs_out.txt" "[research] > write_file" "TUI logs 
 HOME="$TMP_HOME_HL" PATH="$TUI_PATH" "$CLI" down --project "$TMP_PROJ_TUI_PIPE" >/dev/null
 assert_contains "$MOCK_STATE/herdr_tui.log" "workspace close w1" "down closed Herdr TUI workspace"
 
+printf '=== 14. Herdr TUI Keymap Preset Selection & Backup ===\n'
+preset_list_out=$("$CLI" install-herdr-config --list)
+assert_eq "0" "$?" "install-herdr-config --list exits 0"
+printf '%s\n' "$preset_list_out" > "$TMP_DIR/preset_list.txt"
+assert_contains "$TMP_DIR/preset_list.txt" "tmux" "preset list includes tmux"
+
+HOME="$TMP_HOME_DRY" PATH="/usr/bin:/bin" /bin/bash "$REPO_ROOT/install.sh" --dry-run --herdr-preset tmux > "$TMP_DIR/install_dry_preset.txt"
+assert_eq "0" "$?" "install.sh --dry-run --herdr-preset tmux exits 0"
+assert_contains "$TMP_DIR/install_dry_preset.txt" "preset 'tmux'" "install.sh --dry-run prints preset 'tmux'"
+if [ -z "$(ls -A "$TMP_HOME_DRY")" ]; then
+  printf '[PASS] install.sh --dry-run --herdr-preset made zero disk changes\n'
+  PASS_COUNT=$((PASS_COUNT + 1))
+else
+  printf '[FAIL] install.sh --dry-run --herdr-preset modified HOME\n' >&2
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+
+TMP_HOME_PRESET="$TMP_DIR/home_preset"
+mkdir -p "$TMP_HOME_PRESET"
+HOME="$TMP_HOME_PRESET" /bin/bash "$REPO_ROOT/install.sh" --skip-herdr --skip-agy --skip-doctor --herdr-preset tmux >/dev/null
+assert_eq "0" "$?" "install.sh --herdr-preset tmux installs config.toml"
+assert_file_exists "$TMP_HOME_PRESET/.config/herdr/config.toml" "preset created ~/.config/herdr/config.toml"
+assert_contains "$TMP_HOME_PRESET/.config/herdr/config.toml" 'prefix = "ctrl+a"' "tmux preset configured ctrl+a prefix"
+assert_contains "$TMP_HOME_PRESET/.config/herdr/config.toml" 'ctrl+alt+h' "tmux preset configured ctrl+alt+h direct tab prev"
+
+printf '# old config\n' > "$TMP_HOME_PRESET/.config/herdr/config.toml"
+HOME="$TMP_HOME_PRESET" PATH="$TUI_PATH" "$CLI" install-herdr-config --preset tmux >/dev/null
+assert_eq "0" "$?" "install-herdr-config --preset tmux overwrites with backup and reloads server"
+if ls "$TMP_HOME_PRESET/.config/herdr/config.toml.bak."* >/dev/null 2>&1; then
+  printf '[PASS] existing config.toml backed up to config.toml.bak.*\n'
+  PASS_COUNT=$((PASS_COUNT + 1))
+else
+  printf '[FAIL] backup file config.toml.bak.* not created\n' >&2
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+assert_contains "$TMP_HOME_PRESET/.config/herdr/config.toml" 'prefix = "ctrl+a"' "reapplied tmux preset restored ctrl+a prefix"
+assert_contains "$MOCK_STATE/herdr_tui.log" "server reload-config" "install-herdr-config reloaded running Herdr server"
+
 printf '\nSummary: %s passed, %s failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

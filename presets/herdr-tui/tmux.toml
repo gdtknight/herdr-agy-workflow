@@ -1,0 +1,48 @@
+# Herdr TUI tmux-compatible keymap preset (prefix = ctrl+a)
+onboarding = false
+
+[theme]
+name = "catppuccin"
+
+[keys]
+prefix = "ctrl+a"
+
+# Splits (tmux: | side-by-side, - stacked)
+split_vertical = ["prefix+|", "prefix+v"]
+split_horizontal = "prefix+minus"
+
+# Config reload (tmux: prefix+r; move resize_mode to prefix+shift+r)
+reload_config = "prefix+r"
+resize_mode = "prefix+shift+r"
+
+# Pane focus (prefix+h/j/k/l) & resize (tmux: prefix+H/J/K/L)
+focus_pane_left = "prefix+h"
+focus_pane_down = "prefix+j"
+focus_pane_up = "prefix+k"
+focus_pane_right = "prefix+l"
+
+resize_pane_left = "prefix+shift+h"
+resize_pane_down = "prefix+shift+j"
+resize_pane_up = "prefix+shift+k"
+resize_pane_right = "prefix+shift+l"
+
+# Move swap_pane off prefix+shift+h/j/k/l to avoid conflict with resize_pane
+swap_pane_left = "ctrl+alt+shift+h"
+swap_pane_down = "ctrl+alt+shift+j"
+swap_pane_up = "ctrl+alt+shift+k"
+swap_pane_right = "ctrl+alt+shift+l"
+
+# Pane zoom (tmux: prefix+m, Herdr default: prefix+z)
+zoom = ["prefix+m", "prefix+z"]
+
+# Direct tab navigation & close (tmux: C-M-h / C-M-l / C-M-x)
+previous_tab = ["ctrl+alt+h", "prefix+p"]
+next_tab = ["ctrl+alt+l", "prefix+n"]
+close_tab = ["ctrl+alt+x", "prefix+shift+x"]
+
+# Detach (tmux: prefix+d, Herdr default: prefix+q)
+detach = ["prefix+d", "prefix+q"]
+
+[experimental]
+# Auto-switch macOS/Windows CJK IME to ASCII while prefix mode is active
+switch_ascii_input_source_in_prefix = true
