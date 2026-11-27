@@ -170,6 +170,12 @@ EOF
         printf 'Herdr workspace is open and ready at %s (space=%s, ui_mode=gui).\n' "$project_dir" "$sp_id"
         return 0
       fi
+      if [ -n "${HC_TERMINAL_ID:-}" ] && [ "$HC_TERMINAL_ID" = "$main_term" ]; then
+        printf 'Already inside Herdr workspace terminal (%s) at %s.\n' "$main_term" "$project_dir"
+        cmd_status --project "$project_dir"
+        printf '\nStart pipeline: herdr-agy run --goal "<goal>"\n'
+        return 0
+      fi
       if [ "$no_attach" = "0" ] && [ "$DRY_RUN" != "1" ] && { { [ -t 0 ] && [ -t 1 ]; } || [ "${HERDR_AGY_FORCE_ATTACH:-0}" = "1" ]; }; then
         log_info "Entering Herdr workspace ($main_term) at $project_dir (ctrl+\\ detaches)..."
         hc_attach_terminal "$main_term" 30

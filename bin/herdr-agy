@@ -856,6 +856,10 @@ cmd_attach() {
   local tid
   tid=$(jq -r --arg role "$role" '.panes[$role].terminal_id // empty' "$ws_file")
   [ -n "$tid" ] || die "Role '$role' not found in active workspace"
+  if [ -n "${HC_TERMINAL_ID:-}" ] && [ "$HC_TERMINAL_ID" = "$tid" ]; then
+    printf 'Already inside role %s terminal (%s).\n' "$role" "$tid"
+    return 0
+  fi
   hc_attach_terminal "$tid"
 }
 

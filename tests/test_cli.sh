@@ -592,6 +592,20 @@ assert_contains "$MOCK_STATE/hc.log" "attach --history 30" "positional headless 
 assert_file_exists "$TMP_PROJ_POS/.herdr/workspace.json" "positional run created workspace.json"
 assert_eq "7" "$(jq -r '.panes | length' "$TMP_PROJ_POS/.herdr/workspace.json")" "positional run provisioned 7 panes"
 
+pos_main_tid=$(jq -r '.panes.main.terminal_id' "$TMP_PROJ_POS/.herdr/workspace.json")
+attach_before=$(grep -c '^attach ' "$MOCK_STATE/hc.log" || true)
+self_out=$(HOME="$TMP_HOME_HL" HC_TERMINAL_ID="$pos_main_tid" HERDR_AGY_FORCE_ATTACH=1 PATH="$HL_PATH" "$CLI" run "$TMP_PROJ_POS" </dev/null)
+assert_eq "0" "$?" "herdr-agy run inside HC_TERMINAL_ID exits 0 without self-attach error"
+printf '%s\n' "$self_out" > "$TMP_DIR/self_out.txt"
+assert_contains "$TMP_DIR/self_out.txt" "Already inside Herdr workspace terminal ($pos_main_tid)" "self-run prints active workspace message"
+attach_after=$(grep -c '^attach ' "$MOCK_STATE/hc.log" || true)
+assert_eq "$attach_before" "$attach_after" "self-run did not invoke hc attach on itself"
+
+self_attach_out=$(HOME="$TMP_HOME_HL" HC_TERMINAL_ID="$pos_main_tid" PATH="$HL_PATH" "$CLI" attach main --project "$TMP_PROJ_POS")
+assert_eq "0" "$?" "herdr-agy attach inside same HC_TERMINAL_ID exits 0"
+printf '%s\n' "$self_attach_out" > "$TMP_DIR/self_attach_out.txt"
+assert_contains "$TMP_DIR/self_attach_out.txt" "Already inside role main terminal ($pos_main_tid)" "self-attach prints friendly notice"
+
 ln -sf "$MOCK_BIN/hc" "$MOCK_BIN_AUTOGUI/hc"
 ln -sf "$MOCK_BIN/agy" "$MOCK_BIN_AUTOGUI/agy"
 ln -sf "$(command -v git)" "$MOCK_BIN_AUTOGUI/git"

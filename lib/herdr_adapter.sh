@@ -89,6 +89,10 @@ hc_attach_terminal() {
     fi
     return 0
   fi
+  if [ -n "${HC_TERMINAL_ID:-}" ] && [ "$HC_TERMINAL_ID" = "$terminal_id" ]; then
+    log_info "Already inside terminal $terminal_id; skipping self-attach."
+    return 0
+  fi
   if [ -n "$history_lines" ]; then
     exec hc attach --history "$history_lines" "$terminal_id"
   else
