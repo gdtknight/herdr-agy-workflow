@@ -101,23 +101,29 @@ role_prompt_template() {
   printf '%s' "$path"
 }
 
+handoff_wait_prefix() {
+  local role="$1"
+  local task_id="$2"
+  printf '<<<HANDOFF:%s:%s:' "$role" "$task_id"
+}
+
 handoff_done_marker() {
   local role="$1"
   local task_id="$2"
-  printf '<<<HANDOFF:DONE:%s:%s>>>' "$role" "$task_id"
+  printf '<<<HANDOFF:%s:%s:DONE>>>' "$role" "$task_id"
 }
 
 handoff_blocked_marker() {
   local role="$1"
   local task_id="$2"
-  printf '<<<HANDOFF:BLOCKED:%s:%s>>>' "$role" "$task_id"
+  printf '<<<HANDOFF:%s:%s:BLOCKED>>>' "$role" "$task_id"
 }
 
 ensure_run_dir() {
   local project_dir="$1"
   local task_id="$2"
   local run_dir="$project_dir/.herdr/runs/$task_id"
-  mkdir -p "$run_dir/prompts" "$run_dir/artifacts"
+  mkdir -p "$run_dir/prompts" "$run_dir/artifacts" "$run_dir/logs"
   local state_file="$run_dir/state.json"
   if [ ! -f "$state_file" ]; then
     jq -n \

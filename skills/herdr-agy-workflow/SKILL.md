@@ -1,45 +1,37 @@
 ---
 name: herdr-agy-workflow
-description: "herdr-core(hc) + herdr-app + Antigravity 단일 CLI(agy) Phase 2 Shift-Left 멀티 에이전트 오케스트레이션 스킬. research, design, design-verify, coding, review-arch, review-bugs 탭 간 핸드오프와 게이트키핑 시 사용."
+description: "herdr-core(hc) + herdr-app + Antigravity 단일 CLI(agy) Phase 2 Shift-Left 자동화 멀티 에이전트 파이프라인 스킬. `herdr-agy run`으로 research → design ↔ design-verify → coding ↔ parallel review 자동 오케스트레이션 실행 시 사용."
 ---
 
 # Herdr (`hc` + `herdr-app`) + Antigravity (`agy`) Multi-Agent Workflow
 
-Run a **Phase 2 Shift-Left (1 Orchestrator + 6 Specialists = 7 Tabs)** pipeline using `herdr-agy` over `herdr-core` (`hc`), `herdr-app`, and Antigravity single CLI (`agy`) with cross-model pairing (`Claude Opus/Sonnet 5.5` + `Gemini 4 Neon` + `Gemini 3.8 Flash`).
+Run the **Phase 2 Shift-Left (1 Orchestrator + 6 Specialists = 7 Tabs)** pipeline automatically via `herdr-agy run` over `herdr-core` (`hc`), `herdr-app`, and Antigravity single CLI (`agy`).
 
-## Rules for the Orchestrator (`main` Tab)
+## Preferred Entrypoint (`herdr-agy run`)
 
-1. **Never edit source files directly** from the orchestrator session. Delegate implementation strictly to `coding`.
-2. **Always pass task context through files** under `<project>/.herdr/runs/<task-id>/artifacts/`.
-3. **Enforce circuit breakers**: `MAX_DESIGN_LOOPS=3` and `MAX_REVIEW_LOOPS=3`. Escalate to the user on the 3rd `BLOCK`.
-4. **Pause at Human Gates**:
-   - **Gate 1**: After `design-verify` returns `VERDICT: PASS`, summarize `02-design.md` and `03-design-verify.md` for user approval before running `coding`.
-   - **Gate 2**: After parallel `review-arch` + `review-bugs` both return `VERDICT: PASS`, present the final summary for user commit/PR approval.
-
-## Command Reference
+Avoid manual step-by-step `dispatch` ping-pong unless debugging a single role. Use `herdr-agy run` so loops (`design <-> design-verify`, `coding <-> parallel review`), live terminal streaming (`stream_view.py`), and instant error detection work automatically:
 
 ```bash
-# 1. Check environment & models
-herdr-agy doctor --check-models
-
-# 2. Provision new Space + 7 role tabs (OR bind an existing Space)
+# 1. Bind existing Space or create new Space
+herdr-agy bind --project <dir> --space <space-name>
+# OR
 herdr-agy up --project <dir> --profile shift-left
-herdr-agy bind --project <dir> --space <space-name> --boot-main
 
-# 3. Phase 2 pipeline
-herdr-agy dispatch --project <dir> --task <id> --role research --instruction "<investigation scope>"
-herdr-agy dispatch --project <dir> --task <id> --role design --instruction "Write 02-design.md from 01-facts.md"
-herdr-agy dispatch --project <dir> --task <id> --role design-verify --instruction "Adversarially verify 02-design.md"
+# 2. Run automated pipeline (pauses once at Human Gate 1 before coding unless --auto-approve)
+herdr-agy run --project <dir> --task <id> --goal "<task goal>"
 
-# [Human Gate 1: Obtain user approval]
-herdr-agy dispatch --project <dir> --task <id> --role coding --instruction "Implement approved 02-design.md"
+# 3. Resume from a stage or run fully unattended
+herdr-agy run --project <dir> --task <id> --from design --auto-approve
+herdr-agy run --project <dir> --task <id> --from coding --until review
 
-# Parallel dual review (wait --timeout is in seconds, default 600)
-herdr-agy dispatch --project <dir> --task <id> --role review-arch --no-wait --instruction "Review architecture and domain invariants"
-herdr-agy dispatch --project <dir> --task <id> --role review-bugs --no-wait --instruction "Review security, concurrency, and edge cases"
-herdr-agy wait --project <dir> --task <id> --roles review-arch,review-bugs
-
-# 4. Inspect or teardown (owned=false Spaces are unbound without closing)
+# 4. Inspect or teardown
 herdr-agy status --project <dir> --task <id>
 herdr-agy down --project <dir>
+```
+
+## Single-Role Debug Dispatch
+
+```bash
+herdr-agy dispatch --project <dir> --task <id> --role <role> --instruction "<scope>"
+herdr-agy wait --project <dir> --task <id> --roles review-arch,review-bugs
 ```

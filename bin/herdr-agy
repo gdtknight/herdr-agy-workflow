@@ -23,6 +23,8 @@ REPO_ROOT=$(resolve_repo_root "$0")
 . "$REPO_ROOT/lib/common.sh"
 # shellcheck source=../lib/herdr_adapter.sh
 . "$REPO_ROOT/lib/herdr_adapter.sh"
+# shellcheck source=../lib/pipeline.sh
+. "$REPO_ROOT/lib/pipeline.sh"
 
 usage() {
   cat <<'EOF'
@@ -30,8 +32,9 @@ Usage: herdr-agy <command> [options]
 
 Commands:
   doctor             Verify dependencies (jq, git, agy, hc, herdr-app) and models
-  up                 Create Herdr Space + role tabs and boot orchestrator
+  up                 Create Herdr Space + role tabs
   bind               Bind an existing Herdr Space and its tabs to a project
+  run                Execute automated Shift-Left pipeline end-to-end
   dispatch           Render role prompt and send task to a specialist terminal
   wait               Wait in parallel for one or more specialist terminals
   status             Show active workspace terminals and task run artifacts
@@ -141,6 +144,7 @@ cmd_up() {
   local profile="shift-left"
   local worker_mode=""
   local label=""
+  local boot_main="0"
 
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -148,9 +152,10 @@ cmd_up() {
       --profile) profile="$2"; shift 2 ;;
       --worker-mode) worker_mode="$2"; shift 2 ;;
       --label) label="$2"; shift 2 ;;
+      --boot-main) boot_main="1"; shift ;;
       --dry-run) DRY_RUN="1"; shift ;;
       -h|--help)
-        printf 'Usage: herdr-agy up [--project <dir>] [--profile <name>] [--worker-mode batch|interactive] [--label <name>] [--dry-run]\n'
+        printf 'Usage: herdr-agy up [--project <dir>] [--profile <name>] [--worker-mode batch|interactive] [--label <name>] [--boot-main] [--dry-run]\n'
         return 0
         ;;
       *) die "Unknown option for up: $1" ;;
@@ -216,11 +221,15 @@ cmd_up() {
       '. + { ($role): { terminal_id: $tid, pane_id: $pid, model: $model } }')
   done
 
-  local main_model orch_tpl orch_boot
-  main_model=$(role_model "main")
-  orch_tpl=$(role_prompt_template "$REPO_ROOT" "main")
-  orch_boot="Load $orch_tpl and use the herdr-agy-workflow skill. Project root: $project_dir. Profile: $PROFILE_NAME. Wait for the user's task instruction."
-  hc_send_command "$main_term" "cd '$project_dir' && agy --model '$main_model' --mode '$AGY_MAIN_MODE' -i \"$orch_boot\""
+  if [ "$boot_main" = "1" ]; then
+    local main_model orch_tpl orch_boot
+    main_model=$(role_model "main")
+    orch_tpl=$(role_prompt_template "$REPO_ROOT" "main")
+    orch_boot="Load $orch_tpl and use the herdr-agy-workflow skill. Project root: $project_dir. Profile: $PROFILE_NAME. Wait for the user's task instruction."
+    hc_send_command "$main_term" "cd '$project_dir' && agy --model '$main_model' --mode '$AGY_MAIN_MODE' -i \"$orch_boot\""
+  else
+    hc_send_command "$main_term" "cd '$project_dir' && printf '\\n[herdr-agy] Workspace ready (profile=%s). Run automated pipeline with:\\n  herdr-agy run --project %s --task <task-id> --goal \"<goal>\"\\n\\n' '$PROFILE_NAME' '$project_dir'"
+  fi
 
   if [ "$worker_mode" = "interactive" ]; then
     for r in $ROLES; do
@@ -418,6 +427,7 @@ cmd_dispatch() {
   local timeout_sec=""
   local no_wait="0"
   local force="0"
+  local no_yolo="0"
 
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -429,9 +439,10 @@ cmd_dispatch() {
       --timeout) timeout_sec="$2"; shift 2 ;;
       --no-wait) no_wait="1"; shift ;;
       --force) force="1"; shift ;;
+      --no-yolo) no_yolo="1"; shift ;;
       --dry-run) DRY_RUN="1"; shift ;;
       -h|--help)
-        printf 'Usage: herdr-agy dispatch [--project <dir>] --task <id> --role <role> (--instruction <text> | --instruction-file <path>) [--timeout <sec>] [--no-wait] [--force] [--dry-run]\n'
+        printf 'Usage: herdr-agy dispatch [--project <dir>] --task <id> --role <role> (--instruction <text> | --instruction-file <path>) [--timeout <sec>] [--no-wait] [--force] [--no-yolo] [--dry-run]\n'
         return 0
         ;;
       *) die "Unknown option for dispatch: $1" ;;
@@ -517,8 +528,16 @@ cmd_dispatch() {
   fi
 
   if [ "$worker_mode" = "batch" ]; then
+    local worker_flags=""
+    if [ "$no_yolo" = "0" ]; then
+      worker_flags="${AGY_WORKER_FLAGS:-}"
+    fi
+    local log_dir="$run_dir/logs"
+    local log_file="$log_dir/${role}.jsonl"
+    local exit_file="$log_dir/${role}.exit"
+    local stream_py="$REPO_ROOT/lib/stream_view.py"
     local cmd
-    cmd="cd '$project_dir' && agy --model '$model' --mode '$AGY_WORKER_MODE' -p \"\$(cat '$prompt_file')\" && printf '\\n%s\\n' '$done_marker' || printf '\\n%s\\n' '$blocked_marker'"
+    cmd="cd '$project_dir' && rm -f '$exit_file' && (set -o pipefail; GIT_CONFIG_GLOBAL=/dev/null agy ${worker_flags:+$worker_flags }--model '$model' --output-format stream-json -p \"\$(cat '$prompt_file')\" 2>&1 | python3 '$stream_py' --role '$role' --log '$log_file') && { printf '0\\n' > '$exit_file'; printf '\\n%s\\n' '$done_marker'; } || { printf '1\\n' > '$exit_file'; printf '\\n%s\\n' '$blocked_marker'; }"
     hc_send_command "$terminal_id" "$cmd"
   else
     local line
@@ -580,14 +599,14 @@ cmd_wait() {
   local pids=""
   local r
   for r in "${role_list[@]}"; do
-    local terminal_id done_marker status_file
+    local terminal_id wait_prefix status_file
     terminal_id=$(jq -r --arg role "$r" '.panes[$role].terminal_id // empty' "$ws_file")
     [ -n "$terminal_id" ] || die "Role '$r' not found in workspace"
-    done_marker=$(handoff_done_marker "$r" "$task_id")
+    wait_prefix=$(handoff_wait_prefix "$r" "$task_id")
     status_file="$run_dir/.wait_${r}_$$.status"
 
     (
-      if hc_wait_output "$terminal_id" "$done_marker" "$timeout_sec"; then
+      if hc_wait_output "$terminal_id" "$wait_prefix" "$timeout_sec"; then
         printf 'WAIT_OK\n' > "$status_file"
       else
         printf 'WAIT_FAIL\n' > "$status_file"
@@ -613,13 +632,25 @@ cmd_wait() {
       rm -f "$sf"
     fi
 
-    local artifact_path verdict
+    local artifact_path exit_file log_file verdict
     artifact_path="$run_dir/artifacts/$(role_artifact "$r")"
+    exit_file="$run_dir/logs/${r}.exit"
+    log_file="$run_dir/logs/${r}.jsonl"
 
     if [ "$wait_res" != "WAIT_OK" ]; then
       log_error "Role '$r' timed out or failed hc wait"
       any_fail="1"
       continue
+    fi
+
+    if [ "$DRY_RUN" != "1" ] && [ -f "$exit_file" ]; then
+      local worker_rc
+      worker_rc=$(cat "$exit_file")
+      if [ "$worker_rc" != "0" ]; then
+        log_error "Role '$r' exited with error status ($worker_rc). Inspect stream log: $log_file"
+        any_fail="1"
+        continue
+      fi
     fi
 
     if [ "$DRY_RUN" != "1" ] && [ ! -s "$artifact_path" ]; then
@@ -861,6 +892,7 @@ main() {
     doctor) cmd_doctor "$@" ;;
     up) cmd_up "$@" ;;
     bind) cmd_bind "$@" ;;
+    run) cmd_run "$@" ;;
     dispatch) cmd_dispatch "$@" ;;
     wait) cmd_wait "$@" ;;
     status) cmd_status "$@" ;;
