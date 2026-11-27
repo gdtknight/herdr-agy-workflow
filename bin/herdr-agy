@@ -29,19 +29,45 @@ usage() {
 Usage: herdr-agy <command> [options]
 
 Commands:
-  doctor         Verify dependencies (jq, git, agy, herdr) and profile models
-  up             Create Herdr workspace, split panes, and boot orchestrator
-  dispatch       Render role prompt and dispatch task to a specialist pane
-  wait           Wait in parallel for one or more specialist panes to finish
-  status         Show active workspace panes and task run artifacts
-  down           Close active Herdr workspace and clear workspace state
-  install-skill  Install herdr-agy-workflow skill for Antigravity
-  help           Show this help message
+  doctor             Verify dependencies (jq, git, agy, hc, herdr-app) and models
+  up                 Create Herdr Space + role tabs and boot orchestrator
+  bind               Bind an existing Herdr Space and its tabs to a project
+  dispatch           Render role prompt and send task to a specialist terminal
+  wait               Wait in parallel for one or more specialist terminals
+  status             Show active workspace terminals and task run artifacts
+  down               Close owned Herdr Space (or unbind) and clear workspace.json
+  install-bin        Symlink herdr-agy into ~/.local/bin
+  install-skill      Install herdr-agy-workflow skill for Antigravity
+  install-templates  Install hc role templates into ~/.config/herdr-core/templates
+  install-all        Run install-bin, install-skill, and install-templates
+  help               Show this help message
 EOF
 }
 
 workspace_file_for() {
   printf '%s/.herdr/workspace.json' "$1"
+}
+
+role_tab_aliases_json() {
+  case "$1" in
+    design-verify) printf '%s' '["design-verify","design-verity"]' ;;
+    review-arch) printf '%s' '["review-arch","1st-review","claude-review"]' ;;
+    review-bugs) printf '%s' '["review-bugs","2nd-review","antigravity-review"]' ;;
+    *) jq -nc --arg r "$1" '[$r]' ;;
+  esac
+}
+
+role_description() {
+  case "$1" in
+    research) printf '%s' "Read-only codebase fact-sheet investigator" ;;
+    design) printf '%s' "Fact-sheet-driven software architect" ;;
+    design-verify) printf '%s' "Adversarial design verifier" ;;
+    coding) printf '%s' "Sole source-code implementer and test runner" ;;
+    review-arch) printf '%s' "Reviewer A: architecture, coupling, domain invariants" ;;
+    review-bugs) printf '%s' "Reviewer B: security, concurrency, edge-case bugs" ;;
+    test) printf '%s' "Isolated full test suite runner" ;;
+    *) printf '%s' "Specialist agent" ;;
+  esac
 }
 
 cmd_doctor() {
@@ -66,22 +92,22 @@ cmd_doctor() {
 
   local missing="0"
   local cmd
-  for cmd in bash jq git agy; do
+  for cmd in bash jq git agy hc herdr-app; do
     if command -v "$cmd" >/dev/null 2>&1; then
-      printf '[OK]   %-8s %s\n' "$cmd" "$(command -v "$cmd")"
+      printf '[OK]   %-10s %s\n' "$cmd" "$(command -v "$cmd")"
     else
-      printf '[MISS] %-8s not found in PATH\n' "$cmd"
+      printf '[MISS] %-10s not found in PATH\n' "$cmd"
       missing=$((missing + 1))
     fi
   done
 
-  if command -v herdr >/dev/null 2>&1; then
-    printf '[OK]   %-8s %s\n' "herdr" "$(command -v herdr)"
-  else
-    printf '[MISS] %-8s not found in PATH\n' "herdr"
-    printf '       Install via Homebrew: brew install herdr\n'
-    printf '       Or install script:    curl -fsSL https://herdr.dev/install.sh | sh\n'
-    missing=$((missing + 1))
+  if command -v hc >/dev/null 2>&1; then
+    local srv_status=""
+    if srv_status=$(hc server status 2>&1); then
+      printf '[OK]   %-10s %s\n' "hc-core" "$srv_status"
+    else
+      printf '[WARN] %-10s %s\n' "hc-core" "$srv_status"
+    fi
   fi
 
   printf '[INFO] Profile %-12s roles: %s\n' "$PROFILE_NAME" "$ROLES"
@@ -133,7 +159,8 @@ cmd_up() {
 
   require_cmd jq
   if [ "$DRY_RUN" != "1" ]; then
-    require_cmd herdr
+    require_cmd hc
+    require_cmd herdr-app
     require_cmd agy
   fi
 
@@ -150,7 +177,7 @@ cmd_up() {
   esac
 
   if [ -z "$label" ]; then
-    label="herdr-$(basename "$project_dir")"
+    label="$(basename "$project_dir")"
   fi
 
   local ws_file
@@ -159,56 +186,52 @@ cmd_up() {
     die "Active workspace already exists at $ws_file. Run 'herdr-agy down --project $project_dir' first."
   fi
 
-  local ws_info ws_id main_pane_id
-  ws_info=$(herdr_create_workspace "$project_dir" "$label")
-  ws_id=$(printf '%s' "$ws_info" | cut -f1)
-  main_pane_id=$(printf '%s' "$ws_info" | cut -f2)
-
-  herdr_rename_pane "$main_pane_id" "main"
+  local sp_info sp_id main_term main_pane
+  sp_info=$(herdr_create_space "$project_dir" "$label" "main")
+  sp_id=$(printf '%s' "$sp_info" | cut -f1)
+  main_term=$(printf '%s' "$sp_info" | cut -f2)
+  main_pane=$(printf '%s' "$sp_info" | cut -f3)
 
   local panes_json
-  panes_json=$(jq -n --arg pid "$main_pane_id" --arg model "$(role_model main)" \
-    '{ main: { pane_id: $pid, model: $model } }')
+  panes_json=$(jq -n \
+    --arg tid "$main_term" \
+    --arg pid "$main_pane" \
+    --arg model "$(role_model main)" \
+    '{ main: { terminal_id: $tid, pane_id: $pid, model: $model } }')
 
-  local prev_pane_id="$main_pane_id"
-  local split_idx=0
-  local r dir new_pane_id model
-
-  # Split directions array (Bash 3.2 safe)
-  set -- $SPLIT_DIRS
+  local r tab_info new_term new_pane model
   for r in $ROLES; do
     if [ "$r" = "main" ]; then
       continue
     fi
-    split_idx=$((split_idx + 1))
-    eval "dir=\"\${${split_idx}:-right}\""
-    new_pane_id=$(herdr_split_pane "$prev_pane_id" "$dir")
-    herdr_rename_pane "$new_pane_id" "$r"
+    tab_info=$(herdr_create_tab "$sp_id" "$project_dir" "$r")
+    new_term=$(printf '%s' "$tab_info" | cut -f1)
+    new_pane=$(printf '%s' "$tab_info" | cut -f2)
     model=$(role_model "$r")
     panes_json=$(printf '%s\n' "$panes_json" | jq \
       --arg role "$r" \
-      --arg pid "$new_pane_id" \
+      --arg tid "$new_term" \
+      --arg pid "$new_pane" \
       --arg model "$model" \
-      '. + { ($role): { pane_id: $pid, model: $model } }')
-    prev_pane_id="$new_pane_id"
+      '. + { ($role): { terminal_id: $tid, pane_id: $pid, model: $model } }')
   done
 
   local main_model orch_tpl orch_boot
   main_model=$(role_model "main")
   orch_tpl=$(role_prompt_template "$REPO_ROOT" "main")
   orch_boot="Load $orch_tpl and use the herdr-agy-workflow skill. Project root: $project_dir. Profile: $PROFILE_NAME. Wait for the user's task instruction."
-  herdr_pane_run "$main_pane_id" "agy --model '$main_model' --mode '$AGY_MAIN_MODE' -i \"$orch_boot\""
+  hc_send_command "$main_term" "cd '$project_dir' && agy --model '$main_model' --mode '$AGY_MAIN_MODE' -i \"$orch_boot\""
 
   if [ "$worker_mode" = "interactive" ]; then
     for r in $ROLES; do
       if [ "$r" = "main" ]; then
         continue
       fi
-      local w_pid w_model w_tpl
-      w_pid=$(printf '%s\n' "$panes_json" | jq -r --arg role "$r" '.[$role].pane_id')
+      local w_tid w_model w_tpl
+      w_tid=$(printf '%s\n' "$panes_json" | jq -r --arg role "$r" '.[$role].terminal_id')
       w_model=$(role_model "$r")
       w_tpl=$(role_prompt_template "$REPO_ROOT" "$r")
-      herdr_pane_run "$w_pid" "agy --model '$w_model' --mode '$AGY_WORKER_MODE' -i \"You are the $r specialist. Follow $w_tpl. Wait for dispatched task prompts.\""
+      hc_send_command "$w_tid" "cd '$project_dir' && agy --model '$w_model' --mode '$AGY_WORKER_MODE' -i \"You are the $r specialist. Follow $w_tpl. Wait for dispatched task prompts.\""
     done
   fi
 
@@ -220,30 +243,169 @@ cmd_up() {
 
   mkdir -p "$project_dir/.herdr"
   jq -n \
-    --arg version "1" \
+    --arg version "2" \
+    --arg runtime "herdr-core" \
+    --argjson owned true \
     --arg profile "$PROFILE_NAME" \
     --arg worker_mode "$worker_mode" \
     --arg project_dir "$project_dir" \
-    --arg workspace_id "$ws_id" \
+    --arg space_id "$sp_id" \
+    --arg space_name "$label" \
     --arg created_at "$(iso_now)" \
     --argjson panes "$panes_json" \
     '{
       version: ($version | tonumber),
+      runtime: $runtime,
+      owned: $owned,
       profile: $profile,
       worker_mode: $worker_mode,
       project_dir: $project_dir,
-      workspace_id: $workspace_id,
+      space_id: $space_id,
+      space_name: $space_name,
       created_at: $created_at,
       panes: $panes
     }' > "$ws_file"
 
-  printf 'Workspace ready: %s (profile=%s, worker_mode=%s)\n' "$ws_id" "$PROFILE_NAME" "$worker_mode"
-  printf '%-15s %-18s %s\n' "ROLE" "PANE_ID" "MODEL"
+  printf 'Workspace ready: %s (%s, profile=%s, worker_mode=%s)\n' "$sp_id" "$label" "$PROFILE_NAME" "$worker_mode"
+  printf '%-15s %-10s %-36s %s\n' "ROLE" "TERMINAL" "PANE_ID" "MODEL"
   for r in $ROLES; do
-    local p_id p_mod
+    local t_id p_id p_mod
+    t_id=$(jq -r --arg role "$r" '.panes[$role].terminal_id' "$ws_file")
     p_id=$(jq -r --arg role "$r" '.panes[$role].pane_id' "$ws_file")
     p_mod=$(jq -r --arg role "$r" '.panes[$role].model' "$ws_file")
-    printf '%-15s %-18s %s\n' "$r" "$p_id" "$p_mod"
+    printf '%-15s %-10s %-36s %s\n' "$r" "$t_id" "$p_id" "$p_mod"
+  done
+}
+
+cmd_bind() {
+  local project="."
+  local space_query=""
+  local profile="shift-left"
+  local worker_mode=""
+  local boot_main="0"
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --project) project="$2"; shift 2 ;;
+      --space) space_query="$2"; shift 2 ;;
+      --profile) profile="$2"; shift 2 ;;
+      --worker-mode) worker_mode="$2"; shift 2 ;;
+      --boot-main) boot_main="1"; shift ;;
+      --dry-run) DRY_RUN="1"; shift ;;
+      -h|--help)
+        printf 'Usage: herdr-agy bind [--project <dir>] --space <name-or-id> [--profile <name>] [--worker-mode batch|interactive] [--boot-main] [--dry-run]\n'
+        return 0
+        ;;
+      *) die "Unknown option for bind: $1" ;;
+    esac
+  done
+
+  require_cmd jq
+  [ -n "$space_query" ] || die "--space <name-or-id> is required"
+  if [ "$DRY_RUN" != "1" ]; then
+    require_cmd herdr-app
+    require_cmd hc
+  fi
+
+  local project_dir
+  project_dir=$(abspath_dir "$project")
+  load_profile "$REPO_ROOT" "$profile"
+
+  if [ -z "$worker_mode" ]; then
+    worker_mode="$DEFAULT_WORKER_MODE"
+  fi
+  case "$worker_mode" in
+    batch|interactive) ;;
+    *) die "Invalid --worker-mode: $worker_mode (expected batch or interactive)" ;;
+  esac
+
+  local ls_out
+  ls_out=$(herdr-app ls 2>/dev/null) || die "Failed to run 'herdr-app ls'"
+
+  local space_json sp_id sp_name
+  space_json=$(printf '%s\n' "$ls_out" | jq -c --arg q "$space_query" \
+    '[.spaces[] | select(.id == $q or .name == $q)] | first // empty')
+  [ -n "$space_json" ] || die "Space not found in herdr-app ls: $space_query"
+
+  sp_id=$(printf '%s\n' "$space_json" | jq -r '.id')
+  sp_name=$(printf '%s\n' "$space_json" | jq -r '.name')
+
+  local panes_json="{}"
+  local r aliases_json match_tsv tid pid model
+  for r in $ROLES; do
+    aliases_json=$(role_tab_aliases_json "$r")
+    match_tsv=$(printf '%s\n' "$space_json" | jq -r --argjson aliases "$aliases_json" '
+      (.tabs[] | select((.name as $n | $aliases | index($n)) != null) | select((.terminals | length) > 0)) as $tb
+      | [$tb.terminals[0].terminal, $tb.terminals[0].pane] | @tsv
+    ' | head -n 1 || true)
+
+    if [ -z "$match_tsv" ]; then
+      local available
+      available=$(printf '%s\n' "$space_json" | jq -r '[.tabs[].name] | join(", ")')
+      die "Cannot map role '$r' to any tab in space '$sp_name' ($sp_id). Available tabs: $available"
+    fi
+
+    tid=$(printf '%s' "$match_tsv" | cut -f1)
+    pid=$(printf '%s' "$match_tsv" | cut -f2)
+    model=$(role_model "$r")
+    panes_json=$(printf '%s\n' "$panes_json" | jq \
+      --arg role "$r" \
+      --arg tid "$tid" \
+      --arg pid "$pid" \
+      --arg model "$model" \
+      '. + { ($role): { terminal_id: $tid, pane_id: $pid, model: $model } }')
+  done
+
+  local ws_file
+  ws_file=$(workspace_file_for "$project_dir")
+  if [ "$DRY_RUN" = "1" ]; then
+    log_info "[dry-run] Would bind $ws_file -> space=$sp_name ($sp_id), owned=false"
+    printf '%s\n' "$panes_json" | jq .
+    return 0
+  fi
+
+  mkdir -p "$project_dir/.herdr"
+  jq -n \
+    --arg version "2" \
+    --arg runtime "herdr-core" \
+    --argjson owned false \
+    --arg profile "$PROFILE_NAME" \
+    --arg worker_mode "$worker_mode" \
+    --arg project_dir "$project_dir" \
+    --arg space_id "$sp_id" \
+    --arg space_name "$sp_name" \
+    --arg created_at "$(iso_now)" \
+    --argjson panes "$panes_json" \
+    '{
+      version: ($version | tonumber),
+      runtime: $runtime,
+      owned: $owned,
+      profile: $profile,
+      worker_mode: $worker_mode,
+      project_dir: $project_dir,
+      space_id: $space_id,
+      space_name: $space_name,
+      created_at: $created_at,
+      panes: $panes
+    }' > "$ws_file"
+
+  if [ "$boot_main" = "1" ]; then
+    local main_term main_model orch_tpl orch_boot
+    main_term=$(jq -r '.panes.main.terminal_id' "$ws_file")
+    main_model=$(role_model "main")
+    orch_tpl=$(role_prompt_template "$REPO_ROOT" "main")
+    orch_boot="Load $orch_tpl and use the herdr-agy-workflow skill. Project root: $project_dir. Profile: $PROFILE_NAME. Wait for the user's task instruction."
+    hc_send_command "$main_term" "cd '$project_dir' && agy --model '$main_model' --mode '$AGY_MAIN_MODE' -i \"$orch_boot\""
+  fi
+
+  printf 'Bound existing space: %s (%s, owned=false, profile=%s, worker_mode=%s)\n' "$sp_id" "$sp_name" "$PROFILE_NAME" "$worker_mode"
+  printf '%-15s %-10s %-36s %s\n' "ROLE" "TERMINAL" "PANE_ID" "MODEL"
+  for r in $ROLES; do
+    local t_id p_id p_mod
+    t_id=$(jq -r --arg role "$r" '.panes[$role].terminal_id' "$ws_file")
+    p_id=$(jq -r --arg role "$r" '.panes[$role].pane_id' "$ws_file")
+    p_mod=$(jq -r --arg role "$r" '.panes[$role].model' "$ws_file")
+    printf '%-15s %-10s %-36s %s\n' "$r" "$t_id" "$p_id" "$p_mod"
   done
 }
 
@@ -253,7 +415,7 @@ cmd_dispatch() {
   local role=""
   local instruction=""
   local instruction_file=""
-  local timeout_ms=""
+  local timeout_sec=""
   local no_wait="0"
   local force="0"
 
@@ -264,12 +426,12 @@ cmd_dispatch() {
       --role) role="$2"; shift 2 ;;
       --instruction) instruction="$2"; shift 2 ;;
       --instruction-file) instruction_file="$2"; shift 2 ;;
-      --timeout) timeout_ms="$2"; shift 2 ;;
+      --timeout) timeout_sec="$2"; shift 2 ;;
       --no-wait) no_wait="1"; shift ;;
       --force) force="1"; shift ;;
       --dry-run) DRY_RUN="1"; shift ;;
       -h|--help)
-        printf 'Usage: herdr-agy dispatch [--project <dir>] --task <id> --role <role> (--instruction <text> | --instruction-file <path>) [--timeout <ms>] [--no-wait] [--force] [--dry-run]\n'
+        printf 'Usage: herdr-agy dispatch [--project <dir>] --task <id> --role <role> (--instruction <text> | --instruction-file <path>) [--timeout <sec>] [--no-wait] [--force] [--dry-run]\n'
         return 0
         ;;
       *) die "Unknown option for dispatch: $1" ;;
@@ -279,7 +441,7 @@ cmd_dispatch() {
   require_cmd jq
   [ -n "$task_id" ] || die "--task is required"
   [ -n "$role" ] || die "--role is required"
-  [ "$role" != "main" ] || die "Cannot dispatch worker task to 'main' orchestrator pane"
+  [ "$role" != "main" ] || die "Cannot dispatch worker task to 'main' orchestrator terminal"
 
   if [ -n "$instruction_file" ]; then
     [ -f "$instruction_file" ] || die "Instruction file not found: $instruction_file"
@@ -291,25 +453,24 @@ cmd_dispatch() {
   project_dir=$(abspath_dir "$project")
   local ws_file
   ws_file=$(workspace_file_for "$project_dir")
-  [ -f "$ws_file" ] || die "No active workspace at $ws_file. Run 'herdr-agy up' first."
+  [ -f "$ws_file" ] || die "No active workspace at $ws_file. Run 'herdr-agy up' or 'herdr-agy bind' first."
 
-  local profile worker_mode pane_id model
+  local profile worker_mode terminal_id model
   profile=$(jq -r '.profile' "$ws_file")
   worker_mode=$(jq -r '.worker_mode' "$ws_file")
-  pane_id=$(jq -r --arg role "$role" '.panes[$role].pane_id // empty' "$ws_file")
+  terminal_id=$(jq -r --arg role "$role" '.panes[$role].terminal_id // empty' "$ws_file")
   model=$(jq -r --arg role "$role" '.panes[$role].model // empty' "$ws_file")
-  [ -n "$pane_id" ] && [ -n "$model" ] || die "Role '$role' not present in active workspace ($profile)"
+  [ -n "$terminal_id" ] && [ -n "$model" ] || die "Role '$role' not present in active workspace ($profile)"
 
   load_profile "$REPO_ROOT" "$profile"
-  if [ -z "$timeout_ms" ]; then
-    timeout_ms="$DEFAULT_TIMEOUT_MS"
+  if [ -z "$timeout_sec" ]; then
+    timeout_sec="$DEFAULT_TIMEOUT_SEC"
   fi
 
   local run_dir
   run_dir=$(ensure_run_dir "$project_dir" "$task_id")
   local state_file="$run_dir/state.json"
 
-  # Circuit-breaker checks
   local design_loops review_loops
   design_loops=$(jq -r '.loops.design_verify // 0' "$state_file")
   review_loops=$(jq -r '.loops.review // 0' "$state_file")
@@ -357,18 +518,18 @@ cmd_dispatch() {
 
   if [ "$worker_mode" = "batch" ]; then
     local cmd
-    cmd="agy --model '$model' --mode '$AGY_WORKER_MODE' -p \"\$(cat '$prompt_file')\" && printf '\\n%s\\n' '$done_marker' || printf '\\n%s\\n' '$blocked_marker'"
-    herdr_pane_run "$pane_id" "$cmd"
+    cmd="cd '$project_dir' && agy --model '$model' --mode '$AGY_WORKER_MODE' -p \"\$(cat '$prompt_file')\" && printf '\\n%s\\n' '$done_marker' || printf '\\n%s\\n' '$blocked_marker'"
+    hc_send_command "$terminal_id" "$cmd"
   else
     local line
     line="Read and execute $prompt_file completely. Write output to $artifact_path and end with $done_marker."
-    herdr_pane_send_interactive "$pane_id" "$line"
+    hc_send_command "$terminal_id" "$line"
   fi
 
-  log_info "Dispatched $role ($model) on pane $pane_id -> $artifact_path"
+  log_info "Dispatched $role ($model) on terminal $terminal_id -> $artifact_path"
 
   if [ "$no_wait" = "0" ]; then
-    cmd_wait --project "$project_dir" --task "$task_id" --roles "$role" --timeout "$timeout_ms"
+    cmd_wait --project "$project_dir" --task "$task_id" --roles "$role" --timeout "$timeout_sec"
   fi
 }
 
@@ -376,17 +537,17 @@ cmd_wait() {
   local project="."
   local task_id=""
   local roles_csv=""
-  local timeout_ms=""
+  local timeout_sec=""
 
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --project) project="$2"; shift 2 ;;
       --task) task_id="$2"; shift 2 ;;
       --roles) roles_csv="$2"; shift 2 ;;
-      --timeout) timeout_ms="$2"; shift 2 ;;
+      --timeout) timeout_sec="$2"; shift 2 ;;
       --dry-run) DRY_RUN="1"; shift ;;
       -h|--help)
-        printf 'Usage: herdr-agy wait [--project <dir>] --task <id> --roles <role1[,role2,...]> [--timeout <ms>]\n'
+        printf 'Usage: herdr-agy wait [--project <dir>] --task <id> --roles <role1[,role2,...]> [--timeout <sec>]\n'
         return 0
         ;;
       *) die "Unknown option for wait: $1" ;;
@@ -406,8 +567,8 @@ cmd_wait() {
   local profile
   profile=$(jq -r '.profile' "$ws_file")
   load_profile "$REPO_ROOT" "$profile"
-  if [ -z "$timeout_ms" ]; then
-    timeout_ms="$DEFAULT_TIMEOUT_MS"
+  if [ -z "$timeout_sec" ]; then
+    timeout_sec="$DEFAULT_TIMEOUT_SEC"
   fi
 
   local run_dir="$project_dir/.herdr/runs/$task_id"
@@ -417,18 +578,16 @@ cmd_wait() {
   IFS=',' read -r -a role_list <<< "$roles_csv"
 
   local pids=""
-  local status_files=""
   local r
   for r in "${role_list[@]}"; do
-    local pane_id done_marker status_file
-    pane_id=$(jq -r --arg role "$r" '.panes[$role].pane_id // empty' "$ws_file")
-    [ -n "$pane_id" ] || die "Role '$r' not found in workspace"
+    local terminal_id done_marker status_file
+    terminal_id=$(jq -r --arg role "$r" '.panes[$role].terminal_id // empty' "$ws_file")
+    [ -n "$terminal_id" ] || die "Role '$r' not found in workspace"
     done_marker=$(handoff_done_marker "$r" "$task_id")
     status_file="$run_dir/.wait_${r}_$$.status"
-    status_files="$status_files $status_file"
 
     (
-      if herdr_pane_wait_output "$pane_id" "$done_marker" "$timeout_ms"; then
+      if hc_wait_output "$terminal_id" "$done_marker" "$timeout_sec"; then
         printf 'WAIT_OK\n' > "$status_file"
       else
         printf 'WAIT_FAIL\n' > "$status_file"
@@ -458,7 +617,7 @@ cmd_wait() {
     artifact_path="$run_dir/artifacts/$(role_artifact "$r")"
 
     if [ "$wait_res" != "WAIT_OK" ]; then
-      log_error "Role '$r' timed out or failed wait-output"
+      log_error "Role '$r' timed out or failed hc wait"
       any_fail="1"
       continue
     fi
@@ -506,15 +665,17 @@ cmd_status() {
   ws_file=$(workspace_file_for "$project_dir")
 
   if [ -f "$ws_file" ]; then
-    local ws_id profile worker_mode
-    ws_id=$(jq -r '.workspace_id' "$ws_file")
+    local sp_id sp_name owned profile worker_mode
+    sp_id=$(jq -r '.space_id' "$ws_file")
+    sp_name=$(jq -r '.space_name // ""' "$ws_file")
+    owned=$(jq -r 'if .owned == null then true else .owned end' "$ws_file")
     profile=$(jq -r '.profile' "$ws_file")
     worker_mode=$(jq -r '.worker_mode' "$ws_file")
-    printf 'Workspace: %s (profile=%s, worker_mode=%s)\n' "$ws_id" "$profile" "$worker_mode"
-    printf '%-15s %-18s %s\n' "ROLE" "PANE_ID" "MODEL"
-    jq -r '.panes | to_entries[] | [.key, .value.pane_id, .value.model] | @tsv' "$ws_file" | \
-      while IFS=$'\t' read -r r pid mod; do
-        printf '%-15s %-18s %s\n' "$r" "$pid" "$mod"
+    printf 'Space: %s (%s, owned=%s, profile=%s, worker_mode=%s)\n' "$sp_id" "$sp_name" "$owned" "$profile" "$worker_mode"
+    printf '%-15s %-10s %-36s %s\n' "ROLE" "TERMINAL" "PANE_ID" "MODEL"
+    jq -r '.panes | to_entries[] | [.key, .value.terminal_id, .value.pane_id, .value.model] | @tsv' "$ws_file" | \
+      while IFS=$'\t' read -r r tid pid mod; do
+        printf '%-15s %-10s %-36s %s\n' "$r" "$tid" "$pid" "$mod"
       done
   else
     printf 'No active workspace in %s\n' "$project_dir"
@@ -544,12 +705,15 @@ cmd_status() {
 
 cmd_down() {
   local project="."
+  local close_space="0"
+
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --project) project="$2"; shift 2 ;;
+      --close-space) close_space="1"; shift ;;
       --dry-run) DRY_RUN="1"; shift ;;
       -h|--help)
-        printf 'Usage: herdr-agy down [--project <dir>] [--dry-run]\n'
+        printf 'Usage: herdr-agy down [--project <dir>] [--close-space] [--dry-run]\n'
         return 0
         ;;
       *) die "Unknown option for down: $1" ;;
@@ -563,14 +727,41 @@ cmd_down() {
   ws_file=$(workspace_file_for "$project_dir")
   [ -f "$ws_file" ] || die "No active workspace at $ws_file"
 
-  local ws_id
-  ws_id=$(jq -r '.workspace_id' "$ws_file")
-  herdr_close_workspace "$ws_id"
+  local sp_id owned
+  sp_id=$(jq -r '.space_id' "$ws_file")
+  owned=$(jq -r 'if .owned == null then true else .owned end' "$ws_file")
+
+  if [ "$owned" = "true" ] || [ "$close_space" = "1" ]; then
+    herdr_close_space "$sp_id"
+  fi
 
   if [ "$DRY_RUN" != "1" ]; then
     rm -f "$ws_file"
-    printf 'Closed workspace %s (run history kept in %s/.herdr/runs)\n' "$ws_id" "$project_dir"
+    if [ "$owned" = "true" ] || [ "$close_space" = "1" ]; then
+      printf 'Closed space %s (run history kept in %s/.herdr/runs)\n' "$sp_id" "$project_dir"
+    else
+      printf 'Unbound space %s without closing it (run history kept in %s/.herdr/runs)\n' "$sp_id" "$project_dir"
+    fi
   fi
+}
+
+cmd_install_bin() {
+  local dest_dir="${HOME}/.local/bin"
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --dir) dest_dir="$2"; shift 2 ;;
+      -h|--help)
+        printf 'Usage: herdr-agy install-bin [--dir <bin-dir>]\n'
+        return 0
+        ;;
+      *) die "Unknown option for install-bin: $1" ;;
+    esac
+  done
+
+  mkdir -p "$dest_dir"
+  local dest="$dest_dir/herdr-agy"
+  ln -sf "$REPO_ROOT/bin/herdr-agy" "$dest"
+  printf 'Linked CLI %s -> %s\n' "$dest" "$REPO_ROOT/bin/herdr-agy"
 }
 
 cmd_install_skill() {
@@ -612,6 +803,52 @@ cmd_install_skill() {
   fi
 }
 
+cmd_install_templates() {
+  local profile="full-8"
+  local dest_dir="${HOME}/.config/herdr-core/templates"
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --profile) profile="$2"; shift 2 ;;
+      --dir) dest_dir="$2"; shift 2 ;;
+      -h|--help)
+        printf 'Usage: herdr-agy install-templates [--profile <name>] [--dir <templates-dir>]\n'
+        return 0
+        ;;
+      *) die "Unknown option for install-templates: $1" ;;
+    esac
+  done
+
+  load_profile "$REPO_ROOT" "$profile"
+  mkdir -p "$dest_dir"
+
+  local r model tpl desc out_file
+  for r in $ROLES; do
+    if [ "$r" = "main" ]; then
+      continue
+    fi
+    model=$(role_model "$r")
+    tpl=$(role_prompt_template "$REPO_ROOT" "$r")
+    desc=$(role_description "$r")
+    out_file="$dest_dir/${r}.md"
+    {
+      printf -- '---\n'
+      printf 'name: %s\n' "$r"
+      printf 'description: %s (%s)\n' "$desc" "$model"
+      printf 'command: agy --model %s --mode %s\n' "$model" "$AGY_WORKER_MODE"
+      printf -- '---\n\n'
+      cat "$tpl"
+    } > "$out_file"
+    printf 'Installed template %s (%s)\n' "$out_file" "$model"
+  done
+}
+
+cmd_install_all() {
+  cmd_install_bin
+  cmd_install_skill
+  cmd_install_templates
+}
+
 main() {
   if [ "$#" -lt 1 ]; then
     usage
@@ -623,11 +860,15 @@ main() {
   case "$subcmd" in
     doctor) cmd_doctor "$@" ;;
     up) cmd_up "$@" ;;
+    bind) cmd_bind "$@" ;;
     dispatch) cmd_dispatch "$@" ;;
     wait) cmd_wait "$@" ;;
     status) cmd_status "$@" ;;
     down) cmd_down "$@" ;;
+    install-bin) cmd_install_bin "$@" ;;
     install-skill) cmd_install_skill "$@" ;;
+    install-templates) cmd_install_templates "$@" ;;
+    install-all) cmd_install_all "$@" ;;
     help|-h|--help) usage ;;
     *)
       log_error "Unknown command: $subcmd"

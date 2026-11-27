@@ -1,96 +1,144 @@
 #!/usr/bin/env bash
-# Thin adapter around the herdr CLI with DRY_RUN support (Bash 3.2+ compatible).
+# Native adapter for herdr-core (hc) + herdr-app with DRY_RUN support (Bash 3.2+ compatible).
 
 DRY_RUN="${DRY_RUN:-0}"
-_DRY_PANE_SEQ=1
+_DRY_TERM_SEQ=1
 
-herdr_create_workspace() {
-  local cwd="$1"
-  local label="$2"
+herdr_app_ls() {
   if [ "$DRY_RUN" = "1" ]; then
-    log_info "[dry-run] herdr workspace create --cwd \"$cwd\" --label \"$label\" --no-focus"
-    printf '%s\t%s\n' "dry-ws" "dry-ws:p1"
+    printf '{"spaces":[],"recent":[]}\n'
+    return 0
+  fi
+  herdr-app ls || die "Failed to query 'herdr-app ls'"
+}
+
+herdr_create_space() {
+  local folder="$1"
+  local space_name="$2"
+  local first_tab="$3"
+
+  if [ "$DRY_RUN" = "1" ]; then
+    log_info "[dry-run] herdr-app do space.new --name \"$space_name\" --folder \"$folder\" --tab \"$first_tab\" --focus true"
+    printf '%s\t%s\t%s\n' "dry-sp1" "dry-t1" "dry-p1"
     return 0
   fi
 
-  local out
-  out=$(herdr workspace create --cwd "$cwd" --label "$label" --no-focus) || die "Failed to create herdr workspace"
-  local ws_id pane_id
-  ws_id=$(printf '%s\n' "$out" | jq -r '.result.workspace.workspace_id // .result.workspace_id // empty')
-  pane_id=$(printf '%s\n' "$out" | jq -r '.result.root_pane.pane_id // .result.pane_id // empty')
-  [ -n "$ws_id" ] && [ -n "$pane_id" ] || die "Unexpected JSON from herdr workspace create: $out"
-  printf '%s\t%s\n' "$ws_id" "$pane_id"
+  herdr-app do space.new \
+    --name "$space_name" \
+    --folder "$folder" \
+    --tab "$first_tab" \
+    --focus true >/dev/null || die "Failed to create herdr-app space '$space_name'"
+
+  local attempt=0
+  local ls_out info sp_id term_id pane_id
+  while [ "$attempt" -lt 10 ]; do
+    ls_out=$(herdr-app ls 2>/dev/null || true)
+    info=$(printf '%s\n' "$ls_out" | jq -r \
+      --arg name "$space_name" \
+      --arg folder "$folder" \
+      --arg tab "$first_tab" '
+      ([.spaces[] | select(.name == $name and .folder == $folder)] | last) as $sp
+      | if $sp == null then empty
+        else
+          (($sp.tabs[] | select(.name == $tab)) // $sp.tabs[0]) as $tb
+          | if ($tb == null or ($tb.terminals | length) == 0) then empty
+            else [$sp.id, $tb.terminals[0].terminal, $tb.terminals[0].pane] | @tsv
+            end
+        end
+      ' 2>/dev/null || true)
+
+    if [ -n "$info" ]; then
+      sp_id=$(printf '%s' "$info" | cut -f1)
+      term_id=$(printf '%s' "$info" | cut -f2)
+      pane_id=$(printf '%s' "$info" | cut -f3)
+      if [ -n "$sp_id" ] && [ -n "$term_id" ] && [ -n "$pane_id" ]; then
+        printf '%s\t%s\t%s\n' "$sp_id" "$term_id" "$pane_id"
+        return 0
+      fi
+    fi
+    attempt=$((attempt + 1))
+    sleep 0.2
+  done
+
+  die "Timed out waiting for space '$space_name' and tab '$first_tab' in herdr-app ls"
 }
 
-herdr_split_pane() {
-  local parent_pane_id="$1"
-  local direction="$2"
+herdr_create_tab() {
+  local space_id="$1"
+  local folder="$2"
+  local tab_name="$3"
+
   if [ "$DRY_RUN" = "1" ]; then
-    _DRY_PANE_SEQ=$((_DRY_PANE_SEQ + 1))
-    log_info "[dry-run] herdr pane split \"$parent_pane_id\" --direction \"$direction\" --no-focus"
-    printf 'dry-ws:p%s\n' "$_DRY_PANE_SEQ"
+    _DRY_TERM_SEQ=$((_DRY_TERM_SEQ + 1))
+    log_info "[dry-run] herdr-app do tab.new --space \"$space_id\" --name \"$tab_name\" --folder \"$folder\" --focus false"
+    printf 'dry-t%s\tdry-p%s\n' "$_DRY_TERM_SEQ" "$_DRY_TERM_SEQ"
     return 0
   fi
 
-  local out
-  out=$(herdr pane split "$parent_pane_id" --direction "$direction" --no-focus) || die "Failed to split pane $parent_pane_id ($direction)"
-  local pane_id
-  pane_id=$(printf '%s\n' "$out" | jq -r '.result.pane.pane_id // .result.pane_id // empty')
-  [ -n "$pane_id" ] || die "Unexpected JSON from herdr pane split: $out"
-  printf '%s\n' "$pane_id"
+  herdr-app do tab.new \
+    --space "$space_id" \
+    --name "$tab_name" \
+    --folder "$folder" \
+    --focus false >/dev/null || die "Failed to create tab '$tab_name' in space $space_id"
+
+  local attempt=0
+  local ls_out info term_id pane_id
+  while [ "$attempt" -lt 10 ]; do
+    ls_out=$(herdr-app ls 2>/dev/null || true)
+    info=$(printf '%s\n' "$ls_out" | jq -r \
+      --arg sid "$space_id" \
+      --arg tab "$tab_name" '
+      (.spaces[] | select(.id == $sid)) as $sp
+      | if $sp == null then empty
+        else
+          ([$sp.tabs[] | select(.name == $tab)] | last) as $tb
+          | if ($tb == null or ($tb.terminals | length) == 0) then empty
+            else [$tb.terminals[0].terminal, $tb.terminals[0].pane] | @tsv
+            end
+        end
+      ' 2>/dev/null || true)
+
+    if [ -n "$info" ]; then
+      term_id=$(printf '%s' "$info" | cut -f1)
+      pane_id=$(printf '%s' "$info" | cut -f2)
+      if [ -n "$term_id" ] && [ -n "$pane_id" ]; then
+        printf '%s\t%s\n' "$term_id" "$pane_id"
+        return 0
+      fi
+    fi
+    attempt=$((attempt + 1))
+    sleep 0.2
+  done
+
+  die "Timed out waiting for tab '$tab_name' in space $space_id"
 }
 
-herdr_rename_pane() {
-  local pane_id="$1"
-  local label="$2"
+herdr_close_space() {
+  local space_id="$1"
   if [ "$DRY_RUN" = "1" ]; then
-    log_info "[dry-run] herdr pane rename \"$pane_id\" \"$label\""
+    log_info "[dry-run] herdr-app do space.close --id \"$space_id\" --confirmed true"
     return 0
   fi
-  herdr pane rename "$pane_id" "$label" >/dev/null || die "Failed to rename pane $pane_id to $label"
+  herdr-app do space.close --id "$space_id" --confirmed true >/dev/null || die "Failed to close space $space_id"
 }
 
-herdr_pane_run() {
-  local pane_id="$1"
-  local cmd="$2"
-  if [ "$DRY_RUN" = "1" ]; then
-    log_info "[dry-run] herdr pane run \"$pane_id\" \"$cmd\""
-    return 0
-  fi
-  herdr pane run "$pane_id" "$cmd" >/dev/null || die "Failed to run command in pane $pane_id"
-}
-
-herdr_pane_send_interactive() {
-  local pane_id="$1"
+hc_send_command() {
+  local terminal_id="$1"
   local text="$2"
   if [ "$DRY_RUN" = "1" ]; then
-    log_info "[dry-run] herdr pane send-text \"$pane_id\" \"$text\" && herdr pane send-keys \"$pane_id\" enter"
+    log_info "[dry-run] hc send \"$terminal_id\" \"$text\""
     return 0
   fi
-  herdr pane send-text "$pane_id" "$text" >/dev/null || die "Failed to send text to pane $pane_id"
-  herdr pane send-keys "$pane_id" enter >/dev/null || die "Failed to send enter key to pane $pane_id"
+  hc send "$terminal_id" "$text" >/dev/null || die "Failed to send command to terminal $terminal_id"
 }
 
-herdr_pane_wait_output() {
-  local pane_id="$1"
+hc_wait_output() {
+  local terminal_id="$1"
   local pattern="$2"
-  local timeout_ms="$3"
+  local timeout_sec="$3"
   if [ "$DRY_RUN" = "1" ]; then
-    log_info "[dry-run] herdr pane wait-output \"$pane_id\" --match \"$pattern\" --source recent-unwrapped --lines 80 --timeout \"$timeout_ms\""
+    log_info "[dry-run] hc wait \"$terminal_id\" --output \"$pattern\" --timeout \"$timeout_sec\""
     return 0
   fi
-  herdr pane wait-output "$pane_id" \
-    --match "$pattern" \
-    --source recent-unwrapped \
-    --lines 80 \
-    --timeout "$timeout_ms" >/dev/null
-}
-
-herdr_close_workspace() {
-  local ws_id="$1"
-  if [ "$DRY_RUN" = "1" ]; then
-    log_info "[dry-run] herdr workspace close \"$ws_id\""
-    return 0
-  fi
-  herdr workspace close "$ws_id" >/dev/null || die "Failed to close workspace $ws_id"
+  hc wait "$terminal_id" --output "$pattern" --timeout "$timeout_sec" >/dev/null
 }

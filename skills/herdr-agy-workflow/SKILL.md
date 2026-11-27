@@ -1,13 +1,13 @@
 ---
 name: herdr-agy-workflow
-description: "Herdr + Antigravity single CLI(agy) Phase 2 Shift-Left multi-agent orchestration workflow. Use when coordinating research, design, adversarial design-verify, coding, and parallel dual review panes via `herdr-agy`."
+description: "herdr-core(hc) + herdr-app + Antigravity 단일 CLI(agy) Phase 2 Shift-Left 멀티 에이전트 오케스트레이션 스킬. research, design, design-verify, coding, review-arch, review-bugs 탭 간 핸드오프와 게이트키핑 시 사용."
 ---
 
-# Herdr + Antigravity (`agy`) Multi-Agent Workflow
+# Herdr (`hc` + `herdr-app`) + Antigravity (`agy`) Multi-Agent Workflow
 
-Run a **Phase 2 Shift-Left (1 Orchestrator + 6 Specialists = 7 Panes)** pipeline using `herdr-agy` over a single Antigravity CLI (`agy`) paired with multiple models (`Claude Opus/Sonnet 5.5` + `Gemini 4 Neon` + `Gemini 3.8 Flash`).
+Run a **Phase 2 Shift-Left (1 Orchestrator + 6 Specialists = 7 Tabs)** pipeline using `herdr-agy` over `herdr-core` (`hc`), `herdr-app`, and Antigravity single CLI (`agy`) with cross-model pairing (`Claude Opus/Sonnet 5.5` + `Gemini 4 Neon` + `Gemini 3.8 Flash`).
 
-## Rules for the Orchestrator (`main` Pane)
+## Rules for the Orchestrator (`main` Tab)
 
 1. **Never edit source files directly** from the orchestrator session. Delegate implementation strictly to `coding`.
 2. **Always pass task context through files** under `<project>/.herdr/runs/<task-id>/artifacts/`.
@@ -19,11 +19,12 @@ Run a **Phase 2 Shift-Left (1 Orchestrator + 6 Specialists = 7 Panes)** pipeline
 ## Command Reference
 
 ```bash
-# 1. Check environment
-herdr-agy doctor
+# 1. Check environment & models
+herdr-agy doctor --check-models
 
-# 2. Provision 7-pane Shift-Left workspace
+# 2. Provision new Space + 7 role tabs (OR bind an existing Space)
 herdr-agy up --project <dir> --profile shift-left
+herdr-agy bind --project <dir> --space <space-name> --boot-main
 
 # 3. Phase 2 pipeline
 herdr-agy dispatch --project <dir> --task <id> --role research --instruction "<investigation scope>"
@@ -33,12 +34,12 @@ herdr-agy dispatch --project <dir> --task <id> --role design-verify --instructio
 # [Human Gate 1: Obtain user approval]
 herdr-agy dispatch --project <dir> --task <id> --role coding --instruction "Implement approved 02-design.md"
 
-# Parallel dual review
+# Parallel dual review (wait --timeout is in seconds, default 600)
 herdr-agy dispatch --project <dir> --task <id> --role review-arch --no-wait --instruction "Review architecture and domain invariants"
 herdr-agy dispatch --project <dir> --task <id> --role review-bugs --no-wait --instruction "Review security, concurrency, and edge cases"
 herdr-agy wait --project <dir> --task <id> --roles review-arch,review-bugs
 
-# 4. Inspect or teardown
+# 4. Inspect or teardown (owned=false Spaces are unbound without closing)
 herdr-agy status --project <dir> --task <id>
 herdr-agy down --project <dir>
 ```
