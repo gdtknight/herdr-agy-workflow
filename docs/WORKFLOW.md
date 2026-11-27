@@ -72,6 +72,7 @@
 | 증상 | 원인 | 조치 |
 | :--- | :--- | :--- |
 | `herdr-agy doctor`에서 `hc` 누락 | `herdr-core` 미설치 또는 PATH 누락 | `curl -fsSL https://releases.herdr.dev/core/install.sh | sh` 실행 및 `~/.local/bin` PATH 등록 확인 |
+| `herdr-agy doctor` 또는 `up`에서 `agy` 누락 | Antigravity CLI 미설치 또는 PATH 누락 | `curl -fsSL https://antigravity.google/cli/install.sh | bash` 실행 후 최초 1회 `agy` 로그인 |
 | `wait`가 즉시 실패하며 `.jsonl` 확인 안내 출력 | 워커 `agy`가 0이 아닌 코드로 종료 | `<project>/.herdr/runs/<task>/logs/<role>.jsonl` 마지막 `result`/에러 라인 확인 |
 | `hc wait` 타임아웃 발생 | 모델 응답 지연 | `--timeout 1200` (초 단위)으로 상향 후 `--from <stage>`로 재개 |
 | `Active workspace already exists` 오류 | 이전 `workspace.json` 잔존 | `herdr-agy down --project <dir>` 실행 후 재기동 |

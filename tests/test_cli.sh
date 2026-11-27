@@ -508,10 +508,16 @@ TMP_HOME_LIVE="$TMP_DIR/home_live"
 mkdir -p "$TMP_HOME_DRY" "$TMP_HOME_LIVE"
 
 HOME="$TMP_HOME_DRY" PATH="/usr/bin:/bin" /bin/bash "$REPO_ROOT/install.sh" --dry-run > "$TMP_DIR/install_dry_nohc.txt"
-assert_eq "0" "$?" "install.sh --dry-run exits 0 when hc is missing"
+assert_eq "0" "$?" "install.sh --dry-run exits 0 when hc and agy are missing"
 assert_contains "$TMP_DIR/install_dry_nohc.txt" "https://releases.herdr.dev/core/install.sh" "install.sh --dry-run uses releases.herdr.dev/core/install.sh"
+assert_contains "$TMP_DIR/install_dry_nohc.txt" "https://antigravity.google/cli/install.sh" "install.sh --dry-run uses antigravity.google/cli/install.sh"
 assert_not_contains "$TMP_DIR/install_dry_nohc.txt" "brew install herdr" "install.sh --dry-run does not reference legacy brew install herdr"
 assert_not_contains "$TMP_DIR/install_dry_nohc.txt" "https://herdr.dev/install.sh" "install.sh --dry-run does not reference legacy herdr.dev/install.sh"
+
+HOME="$TMP_HOME_DRY" PATH="/usr/bin:/bin" /bin/bash "$REPO_ROOT/install.sh" --dry-run --skip-agy > "$TMP_DIR/install_dry_skip_agy.txt"
+assert_eq "0" "$?" "install.sh --dry-run --skip-agy exits 0"
+assert_not_contains "$TMP_DIR/install_dry_skip_agy.txt" "https://antigravity.google/cli/install.sh" "install.sh --dry-run --skip-agy skips agy install"
+
 if [ -z "$(ls -A "$TMP_HOME_DRY")" ]; then
   printf '[PASS] install.sh --dry-run made zero disk changes\n'
   PASS_COUNT=$((PASS_COUNT + 1))
@@ -522,6 +528,7 @@ fi
 
 HOME="$TMP_HOME_DRY" PATH="/usr/bin:/bin" "$CLI" doctor --warn-only > "$TMP_DIR/doc_nohc.txt" || true
 assert_contains "$TMP_DIR/doc_nohc.txt" "https://releases.herdr.dev/core/install.sh" "doctor prints releases.herdr.dev/core/install.sh hint when hc is missing"
+assert_contains "$TMP_DIR/doc_nohc.txt" "https://antigravity.google/cli/install.sh" "doctor prints antigravity.google/cli/install.sh hint when agy is missing"
 
 if HOME="$TMP_HOME_DRY" PATH="/usr/bin:/bin" "$CLI" up --project "$TMP_PROJ_HL" > "$TMP_DIR/up_nohc.txt" 2>&1; then
   printf '[FAIL] up should fail when hc is missing\n' >&2
@@ -532,8 +539,20 @@ else
 fi
 assert_contains "$TMP_DIR/up_nohc.txt" "https://releases.herdr.dev/core/install.sh" "require_cmd hc prints releases.herdr.dev/core/install.sh install hint"
 
-HOME="$TMP_HOME_LIVE" /bin/bash "$REPO_ROOT/install.sh" --skip-herdr --skip-doctor >/dev/null
-assert_eq "0" "$?" "install.sh --skip-herdr --skip-doctor exits 0 in isolated HOME"
+MOCK_BIN_NOAGY="$TMP_DIR/mock_bin_noagy"
+mkdir -p "$MOCK_BIN_NOAGY"
+ln -sf "$MOCK_BIN/hc" "$MOCK_BIN_NOAGY/hc"
+if HOME="$TMP_HOME_DRY" PATH="$MOCK_BIN_NOAGY:/usr/bin:/bin" "$CLI" up --project "$TMP_PROJ_HL" > "$TMP_DIR/up_noagy.txt" 2>&1; then
+  printf '[FAIL] up should fail when agy is missing\n' >&2
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+else
+  printf '[PASS] up failed as expected when agy is missing\n'
+  PASS_COUNT=$((PASS_COUNT + 1))
+fi
+assert_contains "$TMP_DIR/up_noagy.txt" "https://antigravity.google/cli/install.sh" "require_cmd agy prints antigravity.google/cli/install.sh install hint"
+
+HOME="$TMP_HOME_LIVE" /bin/bash "$REPO_ROOT/install.sh" --skip-herdr --skip-agy --skip-doctor >/dev/null
+assert_eq "0" "$?" "install.sh --skip-herdr --skip-agy --skip-doctor exits 0 in isolated HOME"
 assert_file_exists "$TMP_HOME_LIVE/.local/bin/herdr-agy" "install.sh linked ~/.local/bin/herdr-agy"
 assert_file_exists "$TMP_HOME_LIVE/.gemini/config/skills/herdr-agy-workflow/SKILL.md" "install.sh linked Antigravity SKILL.md"
 assert_file_exists "$TMP_HOME_LIVE/.config/herdr-core/templates/design.md" "install.sh installed hc templates"

@@ -110,6 +110,9 @@ cmd_doctor() {
     elif [ "$cmd" = "hc" ]; then
       printf '[MISS] %-10s not found in PATH (install: curl -fsSL https://releases.herdr.dev/core/install.sh | sh)\n' "$cmd"
       missing=$((missing + 1))
+    elif [ "$cmd" = "agy" ]; then
+      printf '[MISS] %-10s not found in PATH (install: curl -fsSL https://antigravity.google/cli/install.sh | bash)\n' "$cmd"
+      missing=$((missing + 1))
     else
       printf '[MISS] %-10s not found in PATH\n' "$cmd"
       missing=$((missing + 1))

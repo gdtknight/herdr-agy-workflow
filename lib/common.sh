@@ -23,6 +23,8 @@ require_cmd() {
   if ! command -v "$cmd" >/dev/null 2>&1; then
     if [ "$cmd" = "hc" ]; then
       die "Required command not found: hc (install herdr-core: curl -fsSL https://releases.herdr.dev/core/install.sh | sh)"
+    elif [ "$cmd" = "agy" ]; then
+      die "Required command not found: agy (install Antigravity CLI: curl -fsSL https://antigravity.google/cli/install.sh | bash)"
     fi
     die "Required command not found: $cmd"
   fi

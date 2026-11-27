@@ -14,11 +14,14 @@ HERDR_AGY_DIR="${HERDR_AGY_DIR:-${HOME}/.herdr-agy-workflow}"
 HERDR_AGY_BRANCH="${HERDR_AGY_BRANCH:-main}"
 HERDR_AGY_REMOTE_URL="${HERDR_AGY_REMOTE_URL:-https://github.com/gdtknight/herdr-agy-workflow.git}"
 HERDR_CORE_INSTALL_URL="https://releases.herdr.dev/core/install.sh"
+AGY_INSTALL_URL="https://antigravity.google/cli/install.sh"
 ORIG_PATH="$PATH"
 
 DRY_RUN=false
 SKIP_HERDR=false
+SKIP_AGY=false
 SKIP_DOCTOR=false
+INSTALLED_AGY_NOW=false
 
 log_info() { printf '[INFO] %s\n' "$*"; }
 log_ok()   { printf '[OK]   %s\n' "$*"; }
@@ -35,10 +38,12 @@ Remote One-Line Quickstart:
   curl -fsSL ${raw_url} | bash
   curl -fsSL ${raw_url} | bash -s -- --dry-run
   curl -fsSL ${raw_url} | bash -s -- --skip-herdr
+  curl -fsSL ${raw_url} | bash -s -- --skip-agy
 
 Options:
   -n, --dry-run     Preview planned actions without modifying files or installing packages
   --skip-herdr      Skip automatic installation of herdr-core (hc)
+  --skip-agy        Skip automatic installation of Antigravity CLI (agy)
   --skip-doctor     Skip final 'herdr-agy doctor --warn-only' check
   --branch <name>   Git branch to clone/pull (default: ${HERDR_AGY_BRANCH})
   --dir <path>      Target clone directory for remote install (default: ${HERDR_AGY_DIR})
@@ -51,6 +56,7 @@ parse_args() {
     case "$1" in
       -n|--dry-run) DRY_RUN=true; shift ;;
       --skip-herdr) SKIP_HERDR=true; shift ;;
+      --skip-agy) SKIP_AGY=true; shift ;;
       --skip-doctor) SKIP_DOCTOR=true; shift ;;
       --branch)
         [ "$#" -ge 2 ] || die "--branch requires a value"
@@ -93,6 +99,13 @@ bootstrap_remote_repo() {
         log_dry "Would install herdr-core (hc) via 'curl -fsSL ${HERDR_CORE_INSTALL_URL} | sh'"
       fi
     fi
+    if [ "$SKIP_AGY" = false ]; then
+      if command -v agy >/dev/null 2>&1 || [ -x "${HOME}/.local/bin/agy" ]; then
+        log_dry "Antigravity CLI (agy) already installed; would keep existing binary"
+      else
+        log_dry "Would install Antigravity CLI (agy) via 'curl -fsSL ${AGY_INSTALL_URL} | bash'"
+      fi
+    fi
     log_dry "Would run ${HERDR_AGY_DIR}/bin/herdr-agy install-all"
     exit 0
   fi
@@ -112,6 +125,9 @@ bootstrap_remote_repo() {
   set -- --dir "$HERDR_AGY_DIR" --branch "$HERDR_AGY_BRANCH"
   if [ "$SKIP_HERDR" = true ]; then
     set -- "$@" --skip-herdr
+  fi
+  if [ "$SKIP_AGY" = true ]; then
+    set -- "$@" --skip-agy
   fi
   if [ "$SKIP_DOCTOR" = true ]; then
     set -- "$@" --skip-doctor
@@ -163,6 +179,50 @@ ensure_herdr() {
   fi
 }
 
+ensure_agy() {
+  if [ "$SKIP_AGY" = true ]; then
+    log_info "Skipping Antigravity CLI (agy) installation (--skip-agy)"
+    return 0
+  fi
+
+  if command -v agy >/dev/null 2>&1 || [ -x "${HOME}/.local/bin/agy" ]; then
+    if [ -d "${HOME}/.local/bin" ]; then
+      case ":${PATH}:" in
+        *":${HOME}/.local/bin:"*) ;;
+        *) PATH="${HOME}/.local/bin:${PATH}"; export PATH ;;
+      esac
+    fi
+    log_ok "Antigravity CLI (agy) already installed"
+    return 0
+  fi
+
+  if [ "$DRY_RUN" = true ]; then
+    log_dry "Would install Antigravity CLI (agy) via 'curl -fsSL ${AGY_INSTALL_URL} | bash'"
+    return 0
+  fi
+
+  command -v curl >/dev/null 2>&1 || die "'curl' is required to install Antigravity CLI (agy) from ${AGY_INSTALL_URL}"
+  log_info "Installing Antigravity CLI (agy) via ${AGY_INSTALL_URL}..."
+  curl -fsSL "${AGY_INSTALL_URL}" | bash
+
+  if [ -d "${HOME}/.local/bin" ]; then
+    case ":${PATH}:" in
+      *":${HOME}/.local/bin:"*) ;;
+      *) PATH="${HOME}/.local/bin:${PATH}"; export PATH ;;
+    esac
+  fi
+
+  if command -v agy >/dev/null 2>&1; then
+    INSTALLED_AGY_NOW=true
+    log_ok "Antigravity CLI (agy) installed: $(command -v agy)"
+  elif [ -x "${HOME}/.local/bin/agy" ]; then
+    INSTALLED_AGY_NOW=true
+    log_ok "Antigravity CLI (agy) installed: ${HOME}/.local/bin/agy"
+  else
+    die "Antigravity CLI installer finished, but 'agy' was not found in PATH or ${HOME}/.local/bin. Install manually: curl -fsSL ${AGY_INSTALL_URL} | bash"
+  fi
+}
+
 install_local() {
   local cli="$REPO_DIR/bin/herdr-agy"
   [ -x "$cli" ] || chmod +x "$cli"
@@ -186,6 +246,10 @@ install_local() {
     esac
   fi
 
+  if [ "$INSTALLED_AGY_NOW" = true ]; then
+    printf "[HINT] Run 'agy' once to complete initial sign-in (works over SSH via OAuth URL).\n\n"
+  fi
+
   if [ "$SKIP_DOCTOR" = false ]; then
     "$cli" doctor --warn-only || true
   fi
@@ -199,6 +263,7 @@ main() {
   fi
 
   ensure_herdr
+  ensure_agy
   install_local
   log_ok "herdr-agy-workflow setup complete"
 }

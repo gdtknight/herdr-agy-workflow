@@ -50,20 +50,21 @@ flowchart TD
 
 ## 신규 터미널 환경 설치 (GUI 불필요)
 
-- 필수 도구: `bash` (3.2+), `jq`, `python3`, `git`, `agy`, `hc` (`herdr-core` — `install.sh` 실행 시 `https://releases.herdr.dev/core/install.sh`로 자동 설치; 레거시 `herdr` CLI와 별개)
+- 필수 도구: `bash` (3.2+), `jq`, `python3`, `git`, `agy`, `hc` (`install.sh` 실행 시 `hc`(`https://releases.herdr.dev/core/install.sh`) 및 `agy`(`https://antigravity.google/cli/install.sh`) 자동 설치; 최초 환경에서는 `agy` 1회 로그인 필요)
 - 선택 도구: `herdr-app` (데스크톱 GUI 사용 시 `brew install --cask herdr-app`)
 
 ### 원격 1줄 설치 (`curl | bash`)
 
 ```bash
-# 기본 원격 설치 (herdr-core (hc) 자동 설치 + ~/.herdr-agy-workflow 클론 + CLI·스킬·템플릿 연결)
+# 기본 원격 설치 (herdr-core (hc) + Antigravity CLI (agy) 자동 설치 + ~/.herdr-agy-workflow 클론 + CLI·스킬·템플릿 연결)
 curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash
 
 # 사전 드라이런 (디스크 변경 없음)
 curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash -s -- --dry-run
 
-# herdr-core (hc) 자동 설치 제외
+# herdr-core (hc) 또는 Antigravity CLI (agy) 자동 설치 제외
 curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash -s -- --skip-herdr
+curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash -s -- --skip-agy
 ```
 
 ### 로컬 저장소 설치
