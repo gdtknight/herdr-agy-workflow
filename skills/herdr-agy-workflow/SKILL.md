@@ -9,17 +9,17 @@ Run the **Phase 2 Shift-Left (1 Orchestrator + 6 Specialists = 7 Terminals)** pi
 
 ## Preferred Entrypoint (`herdr-agy run`)
 
-`herdr-agy up` automatically selects **headless `hc`-only mode** when `herdr-app` is absent (or when `--headless` is passed). Use `herdr-agy run` for fully automated loops (`design <-> design-verify`, `coding <-> parallel review`), live streaming (`stream_view.py`), and instant error detection:
+`herdr-agy run` automatically launches Herdr (starting `herdr-app` GUI on local desktop if installed, or headless `hc`-only over SSH/minimal terminals) and provisions the project workspace if none exists yet:
 
 ```bash
-# 1. Create workspace (auto headless/gui) or bind existing GUI Space
-herdr-agy up --project <dir> --profile shift-left
-# OR force headless / bind GUI space:
-herdr-agy up --project <dir> --headless
-herdr-agy bind --project <dir> --space <space-name>
+# 1. One-shot: auto-launch Herdr, setup workspace in <dir>, and run pipeline
+herdr-agy run <dir> --goal "<task goal>"
+# Or launch interactive goal prompt / workspace-only setup:
+herdr-agy run <dir>
 
-# 2. Run automated pipeline (pauses once at Human Gate 1 before coding unless --auto-approve)
-herdr-agy run --project <dir> --task <id> --goal "<task goal>"
+# 2. Optional explicit workspace setup or GUI Space binding
+herdr-agy up --project <dir> --profile shift-left   # or --headless / --gui
+herdr-agy bind --project <dir> --space <space-name>
 
 # 3. Resume from a stage or run fully unattended
 herdr-agy run --project <dir> --task <id> --from design --auto-approve

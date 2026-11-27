@@ -10,6 +10,28 @@ herdr_app_available() {
   return 0
 }
 
+ensure_herdr_app_running() {
+  if herdr_app_available; then
+    return 0
+  fi
+  command -v herdr-app >/dev/null 2>&1 || return 1
+  if [ "$DRY_RUN" = "1" ]; then
+    log_info "[dry-run] Would launch herdr-app"
+    return 0
+  fi
+  log_info "Launching herdr-app..."
+  nohup herdr-app >/dev/null 2>&1 </dev/null &
+  local attempt=0
+  while [ "$attempt" -lt 25 ]; do
+    if herdr-app ls >/dev/null 2>&1; then
+      return 0
+    fi
+    attempt=$((attempt + 1))
+    sleep 0.2
+  done
+  return 1
+}
+
 hc_sanitize_name() {
   local max_len="${2:-32}"
   local out

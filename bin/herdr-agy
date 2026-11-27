@@ -41,7 +41,7 @@ Commands:
   doctor             Verify dependencies (jq, python3, git, agy, hc, optional herdr-app)
   up                 Create Herdr workspace (auto headless hc-only or herdr-app GUI)
   bind               Bind an existing Herdr Space and its tabs to a project
-  run                Execute automated Shift-Left pipeline end-to-end
+  run                Auto-setup Herdr workspace (if needed) and run Shift-Left pipeline
   dispatch           Render role prompt and send task to a specialist terminal
   wait               Wait in parallel for one or more specialist terminals
   status             Show active workspace terminals and task run artifacts
@@ -195,6 +195,13 @@ cmd_up() {
   if [ -z "$ui_mode" ]; then
     if herdr_app_available; then
       ui_mode="gui"
+    elif command -v herdr-app >/dev/null 2>&1 && [ -z "${SSH_CONNECTION:-}${SSH_TTY:-}" ]; then
+      if ensure_herdr_app_running; then
+        ui_mode="gui"
+      else
+        log_warn "herdr-app did not respond after launch; falling back to headless hc-only mode"
+        ui_mode="headless"
+      fi
     else
       ui_mode="headless"
       log_info "herdr-app unavailable; using headless hc-only mode"
@@ -203,6 +210,7 @@ cmd_up() {
 
   if [ "$ui_mode" = "gui" ] && [ "$DRY_RUN" != "1" ]; then
     require_cmd herdr-app
+    ensure_herdr_app_running || die "Failed to start herdr-app (use --headless for pure terminal hc-only mode)"
   fi
 
   local project_dir

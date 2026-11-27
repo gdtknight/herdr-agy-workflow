@@ -78,22 +78,27 @@ herdr-agy doctor --check-models
 
 ---
 
-## 빠른 시작 (`herdr-agy run` 중심)
+## 빠른 시작 (`herdr-agy run` 단일 진입점)
 
 ```bash
-# 1. 워크스페이스 준비 (herdr-app 없으면 자동으로 headless hc-only 모드 선택)
-herdr-agy up --project /path/to/target-repo
-# 강제 지정: --headless (터미널 전용) / --gui (herdr-app) / 기존 GUI Space 연결: bind --space <name>
+# 1. 한 번에 실행: Herdr 자동 기동 + 프로젝트 디렉토리 워크스페이스 셋업 + 파이프라인 시작
+#    (herdr-app 미실행 시 자동 기동, 미설치/SSH 환경은 자동으로 headless hc-only 모드 선택)
+cd /path/to/target-repo
+herdr-agy run --goal "요구사항 및 완료 기준 설명"
 
-# 2. 전체 파이프라인 자동 실행
-herdr-agy run --project /path/to/target-repo --task feat-01 \
-  --goal "요구사항 및 완료 기준 설명"
+# 다른 디렉토리 지정 / 대화형 목표 입력 (워크스페이스만 먼저 셋업 후 목표 입력)
+herdr-agy run /path/to/target-repo
+herdr-agy run --project /path/to/target-repo --task feat-01 --goal "요구사항 및 완료 기준 설명"
 
-# 3. 순수 터미널에서 실시간 진행 화면 확인 (GUI 없이도 열람 가능)
+# (선택) 워크스페이스만 수동 준비 또는 기존 GUI Space 바인딩
+herdr-agy up --project /path/to/target-repo          # 강제: --headless | --gui
+herdr-agy bind --project /path/to/target-repo --space <space-name>
+
+# 2. 순수 터미널에서 실시간 진행 화면 확인 (GUI 없이도 열람 가능)
 herdr-agy logs research --project /path/to/target-repo --lines 80
 herdr-agy attach research --project /path/to/target-repo   # ctrl+\ 로 분리(detach)
 
-# 4. 부분 재개 / 무인 연속 실행 / 종료
+# 3. 부분 재개 / 무인 연속 실행 / 종료
 herdr-agy run --project /path/to/target-repo --task feat-01 --from design --auto-approve
 herdr-agy status --project /path/to/target-repo --task feat-01
 herdr-agy down --project /path/to/target-repo

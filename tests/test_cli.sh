@@ -564,5 +564,55 @@ assert_eq "0" "$?" "herdr-agy finds hc and agy in ~/.local/bin even when omitted
 printf '%s\n' "$fallback_doc" > "$TMP_DIR/fallback_doc.txt"
 assert_contains "$TMP_DIR/fallback_doc.txt" "[OK]   hc         $TMP_HOME_LIVE/.local/bin/hc" "PATH fallback resolved ~/.local/bin/hc"
 
+printf '=== 12. One-Shot herdr-agy run Auto-Setup & Auto-Launch herdr-app ===\n'
+TMP_PROJ_ONESHOT="$TMP_DIR/proj_oneshot"
+TMP_PROJ_POS="$TMP_DIR/proj_pos"
+TMP_PROJ_AUTOGUI="$TMP_DIR/proj_autogui"
+MOCK_BIN_AUTOGUI="$TMP_DIR/mock_bin_autogui"
+mkdir -p "$TMP_PROJ_ONESHOT" "$TMP_PROJ_POS" "$TMP_PROJ_AUTOGUI" "$MOCK_BIN_AUTOGUI"
+
+HOME="$TMP_HOME_HL" PATH="$HL_PATH" "$CLI" run --project "$TMP_PROJ_ONESHOT" --goal "One-shot auto setup" --auto-approve >/dev/null
+assert_eq "0" "$?" "one-shot herdr-agy run auto-provisioned workspace and completed pipeline"
+assert_file_exists "$TMP_PROJ_ONESHOT/.herdr/workspace.json" "one-shot run created workspace.json"
+assert_eq "headless" "$(jq -r '.ui_mode' "$TMP_PROJ_ONESHOT/.herdr/workspace.json")" "one-shot run set ui_mode=headless"
+assert_eq "7" "$(jq -r '.panes | length' "$TMP_PROJ_ONESHOT/.herdr/workspace.json")" "one-shot run provisioned 7 panes"
+if find "$TMP_PROJ_ONESHOT/.herdr/runs" -path "*/task-*/artifacts/04-review-bugs.md" -type f | grep -q .; then
+  printf '[PASS] one-shot run auto-generated task-* id and completed review artifact\n'
+  PASS_COUNT=$((PASS_COUNT + 1))
+else
+  printf '[FAIL] one-shot run missing auto-generated task-* review artifact\n' >&2
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+
+HOME="$TMP_HOME_HL" PATH="$HL_PATH" "$CLI" run "$TMP_PROJ_POS" </dev/null >/dev/null
+assert_eq "0" "$?" "positional herdr-agy run <dir> without --task/--goal exits 0"
+assert_file_exists "$TMP_PROJ_POS/.herdr/workspace.json" "positional run created workspace.json"
+assert_eq "7" "$(jq -r '.panes | length' "$TMP_PROJ_POS/.herdr/workspace.json")" "positional run provisioned 7 panes"
+
+ln -sf "$MOCK_BIN/hc" "$MOCK_BIN_AUTOGUI/hc"
+ln -sf "$MOCK_BIN/agy" "$MOCK_BIN_AUTOGUI/agy"
+ln -sf "$(command -v git)" "$MOCK_BIN_AUTOGUI/git"
+cat > "$MOCK_BIN_AUTOGUI/herdr-app" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "\$#" -eq 0 ]; then
+  touch "\$MOCK_STATE/herdr_app_launched"
+  exit 0
+fi
+if [ "\${1:-}" = "ls" ] && [ ! -f "\$MOCK_STATE/herdr_app_launched" ]; then
+  exit 1
+fi
+exec "$MOCK_BIN/herdr-app" "\$@"
+EOF
+chmod +x "$MOCK_BIN_AUTOGUI/herdr-app"
+
+rm -f "$MOCK_STATE/herdr_app_launched"
+HOME="$TMP_HOME_HL" SSH_CONNECTION="" SSH_TTY="" PATH="$MOCK_BIN_AUTOGUI:/usr/bin:/bin" "$CLI" run "$TMP_PROJ_AUTOGUI" </dev/null >/dev/null
+assert_eq "0" "$?" "herdr-agy run auto-launched herdr-app when installed and not running"
+assert_file_exists "$MOCK_STATE/herdr_app_launched" "herdr-app binary was launched automatically"
+assert_file_exists "$TMP_PROJ_AUTOGUI/.herdr/workspace.json" "auto-GUI run created workspace.json"
+assert_eq "gui" "$(jq -r '.ui_mode' "$TMP_PROJ_AUTOGUI/.herdr/workspace.json")" "auto-GUI run selected ui_mode=gui"
+assert_eq "7" "$(jq -r '.panes | length' "$TMP_PROJ_AUTOGUI/.herdr/workspace.json")" "auto-GUI run provisioned 7 tabs"
+
 printf '\nSummary: %s passed, %s failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

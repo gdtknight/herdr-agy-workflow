@@ -35,6 +35,7 @@ summarize_artifact_head() {
 
 cmd_run() {
   local project="."
+  local project_set="0"
   local task_id=""
   local goal=""
   local goal_file=""
@@ -43,10 +44,19 @@ cmd_run() {
   local auto_approve="0"
   local timeout_sec=""
   local no_yolo="0"
+  local profile_opt=""
+  local ui_mode_opt=""
+  local label_opt=""
+  local boot_main="0"
 
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --project) project="$2"; shift 2 ;;
+      --project) project="$2"; project_set="1"; shift 2 ;;
+      --profile) profile_opt="$2"; shift 2 ;;
+      --headless) ui_mode_opt="headless"; shift ;;
+      --gui) ui_mode_opt="gui"; shift ;;
+      --label) label_opt="$2"; shift 2 ;;
+      --boot-main) boot_main="1"; shift ;;
       --task) task_id="$2"; shift 2 ;;
       --goal) goal="$2"; shift 2 ;;
       --goal-file) goal_file="$2"; shift 2 ;;
@@ -58,9 +68,17 @@ cmd_run() {
       --dry-run) DRY_RUN="1"; shift ;;
       -h|--help)
         cat <<'EOF'
-Usage: herdr-agy run [--project <dir>] --task <id> --goal "<text>" [options]
+Usage: herdr-agy run [project-dir] [--project <dir>] [--task <id>] [--goal "<text>"] [options]
+
+Automatically launches Herdr and provisions a workspace in the project directory if none is active.
 
 Options:
+  --profile <name>     Workspace profile on auto-setup: shift-left|mvp-4|full-8 (default: shift-left)
+  --headless | --gui   Force headless hc-only or herdr-app GUI mode on auto-setup
+  --label <name>       Space/session label on auto-setup (default: project directory name)
+  --boot-main          Also boot interactive agy orchestrator in main tab on auto-setup
+  --task <id>          Task id (auto-generated if omitted)
+  --goal "<text>"      Task goal (prompted interactively if omitted in a TTY)
   --goal-file <path>   Read task goal from file
   --from <stage>       Start stage: research|design|design-verify|coding|review|test (default: research)
   --until <stage>      Stop after:  research|design-verify|coding|review|test
@@ -71,18 +89,44 @@ Options:
 EOF
         return 0
         ;;
-      *) die "Unknown option for run: $1" ;;
+      -*)
+        die "Unknown option for run: $1"
+        ;;
+      *)
+        if [ "$project_set" = "0" ] && [ -d "$1" ]; then
+          project="$1"
+          project_set="1"
+          shift
+        else
+          die "Unknown option or directory not found for run: $1"
+        fi
+        ;;
     esac
   done
 
   require_cmd jq
-  [ -n "$task_id" ] || die "--task is required"
 
   local project_dir
   project_dir=$(abspath_dir "$project")
   local ws_file
   ws_file=$(workspace_file_for "$project_dir")
-  [ -f "$ws_file" ] || die "No active workspace at $ws_file. Run 'herdr-agy up' or 'herdr-agy bind' first."
+
+  if [ ! -f "$ws_file" ]; then
+    log_info "No active workspace in $project_dir; launching Herdr and setting up workspace..."
+    set -- --project "$project_dir"
+    if [ -n "$profile_opt" ]; then set -- "$@" --profile "$profile_opt"; fi
+    if [ "$ui_mode_opt" = "headless" ]; then set -- "$@" --headless; fi
+    if [ "$ui_mode_opt" = "gui" ]; then set -- "$@" --gui; fi
+    if [ -n "$label_opt" ]; then set -- "$@" --label "$label_opt"; fi
+    if [ "$boot_main" = "1" ]; then set -- "$@" --boot-main; fi
+    if [ "$DRY_RUN" = "1" ]; then set -- "$@" --dry-run; fi
+    cmd_up "$@"
+
+    if [ "$DRY_RUN" = "1" ] && [ ! -f "$ws_file" ]; then
+      log_info "[dry-run] Workspace would be auto-provisioned; pipeline ready for project=$project_dir (profile=${profile_opt:-shift-left})"
+      return 0
+    fi
+  fi
 
   local profile
   profile=$(jq -r '.profile' "$ws_file")
@@ -109,10 +153,26 @@ EOF
   fi
   if [ -z "$goal" ]; then
     if [ "$from_idx" -gt 1 ]; then
+      [ -n "$task_id" ] || die "--task is required when resuming from stage $from_stage"
       goal="Resume task $task_id from stage $from_stage using existing artifacts."
+    elif [ -t 0 ] && [ "$DRY_RUN" != "1" ]; then
+      printf '\nWorkspace ready at %s. Enter task goal to start pipeline (or press Enter to exit with workspace active): ' "$project_dir"
+      read -r goal || true
+      if [ -z "$goal" ]; then
+        printf 'Workspace kept active. Run pipeline with:\n  herdr-agy run --project %s --goal "<goal>"\nInspect workers: herdr-agy attach <role> --project %s\n' "$project_dir" "$project_dir"
+        return 0
+      fi
+    elif [ -z "$task_id" ]; then
+      printf 'Workspace ready at %s (no --goal provided; exiting without starting pipeline).\n' "$project_dir"
+      return 0
     else
       die "--goal or --goal-file is required when starting from research"
     fi
+  fi
+
+  if [ -z "$task_id" ]; then
+    task_id="task-$(date -u +%Y%m%d-%H%M%S)"
+    log_info "Auto-generated task id: $task_id"
   fi
 
   local extra_flags=""

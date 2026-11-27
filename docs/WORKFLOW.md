@@ -33,8 +33,9 @@
 
 ## 2. 실행 모드 (`headless` vs `gui` vs `bind`)
 
+- **`run` 단일 진입점 자동 셋업**: 활성 `.herdr/workspace.json`이 없으면 `herdr-agy run`이 자동으로 `cmd_up`을 호출해 Herdr(`herdr-app` 미실행 시 자동 기동, 미설치/SSH 환경은 `hc server start`)와 7개 역할 터미널을 프로젝트 디렉토리에 즉시 생성. `--task` 미지정 시 `task-YYYYMMDD-HHMMSS` 자동 생성, `--goal` 미지정 시 TTY에서는 대화형 목표 입력 프롬프트 제공.
 - **`up` (`ui_mode: headless`, GUI 불필요)**: `herdr-app`이 없으면 자동 선택. `hc server status` 확인(미실행 시 `hc server start`) 후 `hc run --bg --json --name <prefix>-<role>`로 백그라운드 터미널 생성. `down` 시 `hc kill` + `hc rm` 정리.
-- **`up` (`ui_mode: gui`)**: `herdr-app` Space와 역할 탭 생성(`owned: true`). `down` 시 Space 종료.
+- **`up` (`ui_mode: gui`)**: `herdr-app` 미실행 시 `nohup herdr-app`으로 자동 기동 후 Space와 역할 탭 생성(`owned: true`). `down` 시 Space 종료.
 - **`bind` (`owned: false`)**: 기존 `herdr-app` Space에 탭 매핑. `down` 시 창을 닫지 않고 `workspace.json`만 해제 (`--close-space` 지정 시 종료).
 
 ---
