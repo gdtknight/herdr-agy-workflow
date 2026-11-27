@@ -302,8 +302,12 @@ cmd_up() {
     orch_tpl=$(role_prompt_template "$REPO_ROOT" "main")
     orch_boot="Load $orch_tpl and use the herdr-agy-workflow skill. Project root: $project_dir. Profile: $PROFILE_NAME. Wait for the user's task instruction."
     hc_send_command "$main_term" "cd '$project_dir' && agy --model '$main_model' --mode '$AGY_MAIN_MODE' -i \"$orch_boot\""
-  elif [ "$ui_mode" = "gui" ]; then
-    hc_send_command "$main_term" "cd '$project_dir' && printf '\\n[herdr-agy] Workspace ready (profile=%s). Run automated pipeline with:\\n  herdr-agy run --project %s --task <task-id> --goal \"<goal>\"\\n\\n' '$PROFILE_NAME' '$project_dir'"
+  else
+    if [ "$ui_mode" = "headless" ]; then
+      hc_send_command "$main_term" "cd '$project_dir' && printf '\\n[herdr-agy] Workspace ready in %s (profile=%s, ui_mode=headless).\\n  Start pipeline: herdr-agy run --goal \"<goal>\"\\n  Switch/detach:  ctrl+\\\\ to detach, then run '\''hc'\'' to switch terminals\\n\\n' '$project_dir' '$PROFILE_NAME'"
+    else
+      hc_send_command "$main_term" "cd '$project_dir' && printf '\\n[herdr-agy] Workspace ready in %s (profile=%s).\\n  Start pipeline: herdr-agy run --goal \"<goal>\"\\n\\n' '$project_dir' '$PROFILE_NAME'"
+    fi
   fi
 
   if [ "$worker_mode" = "interactive" ]; then

@@ -248,7 +248,7 @@ case "$sub" in
         mv "$STATE_DIR/spaces.json.tmp" "$STATE_DIR/spaces.json"
         printf '{"ok":true}\n'
         ;;
-      space.close)
+      space.close|space.select|pane.focus)
         printf '{"ok":true}\n'
         ;;
       *)
@@ -584,8 +584,11 @@ else
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
-HOME="$TMP_HOME_HL" PATH="$HL_PATH" "$CLI" run "$TMP_PROJ_POS" </dev/null >/dev/null
+pos_out=$(HOME="$TMP_HOME_HL" HERDR_AGY_FORCE_ATTACH=1 PATH="$HL_PATH" "$CLI" run "$TMP_PROJ_POS" </dev/null)
 assert_eq "0" "$?" "positional herdr-agy run <dir> without --task/--goal exits 0"
+printf '%s\n' "$pos_out" > "$TMP_DIR/pos_out.txt"
+assert_not_contains "$TMP_DIR/pos_out.txt" "Enter task goal" "positional run has no shell goal prompt"
+assert_contains "$MOCK_STATE/hc.log" "attach --history 30" "positional headless run enters Herdr directly via hc attach"
 assert_file_exists "$TMP_PROJ_POS/.herdr/workspace.json" "positional run created workspace.json"
 assert_eq "7" "$(jq -r '.panes | length' "$TMP_PROJ_POS/.herdr/workspace.json")" "positional run provisioned 7 panes"
 
@@ -607,9 +610,13 @@ EOF
 chmod +x "$MOCK_BIN_AUTOGUI/herdr-app"
 
 rm -f "$MOCK_STATE/herdr_app_launched"
-HOME="$TMP_HOME_HL" SSH_CONNECTION="" SSH_TTY="" PATH="$MOCK_BIN_AUTOGUI:/usr/bin:/bin" "$CLI" run "$TMP_PROJ_AUTOGUI" </dev/null >/dev/null
+autogui_out=$(HOME="$TMP_HOME_HL" SSH_CONNECTION="" SSH_TTY="" PATH="$MOCK_BIN_AUTOGUI:/usr/bin:/bin" "$CLI" run "$TMP_PROJ_AUTOGUI" </dev/null)
 assert_eq "0" "$?" "herdr-agy run auto-launched herdr-app when installed and not running"
+printf '%s\n' "$autogui_out" > "$TMP_DIR/autogui_out.txt"
+assert_not_contains "$TMP_DIR/autogui_out.txt" "Enter task goal" "auto-GUI run has no shell goal prompt"
 assert_file_exists "$MOCK_STATE/herdr_app_launched" "herdr-app binary was launched automatically"
+assert_contains "$MOCK_STATE/herdr_app.log" "space.select --id" "auto-GUI run selected workspace Space in Herdr"
+assert_contains "$MOCK_STATE/herdr_app.log" "pane.focus --terminal" "auto-GUI run focused main pane in Herdr"
 assert_file_exists "$TMP_PROJ_AUTOGUI/.herdr/workspace.json" "auto-GUI run created workspace.json"
 assert_eq "gui" "$(jq -r '.ui_mode' "$TMP_PROJ_AUTOGUI/.herdr/workspace.json")" "auto-GUI run selected ui_mode=gui"
 assert_eq "7" "$(jq -r '.panes | length' "$TMP_PROJ_AUTOGUI/.herdr/workspace.json")" "auto-GUI run provisioned 7 tabs"

@@ -12,9 +12,9 @@ Run the **Phase 2 Shift-Left (1 Orchestrator + 6 Specialists = 7 Terminals)** pi
 `herdr-agy run` automatically launches Herdr (starting `herdr-app` GUI on local desktop if installed, or headless `hc`-only over SSH/minimal terminals) and provisions the project workspace if none exists yet:
 
 ```bash
-# 1. One-shot: auto-launch Herdr, setup workspace in <dir>, and run pipeline
+# 1. One-shot: auto-launch Herdr, setup workspace in <dir>, and run pipeline or enter Herdr directly
 herdr-agy run <dir> --goal "<task goal>"
-# Or launch interactive goal prompt / workspace-only setup:
+# Without --goal: focuses Herdr GUI Space/main tab or attaches directly into Herdr main terminal:
 herdr-agy run <dir>
 
 # 2. Optional explicit workspace setup or GUI Space binding

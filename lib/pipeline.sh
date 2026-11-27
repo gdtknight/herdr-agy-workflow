@@ -48,6 +48,7 @@ cmd_run() {
   local ui_mode_opt=""
   local label_opt=""
   local boot_main="0"
+  local no_attach="0"
 
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -57,6 +58,7 @@ cmd_run() {
       --gui) ui_mode_opt="gui"; shift ;;
       --label) label_opt="$2"; shift 2 ;;
       --boot-main) boot_main="1"; shift ;;
+      --no-attach) no_attach="1"; shift ;;
       --task) task_id="$2"; shift 2 ;;
       --goal) goal="$2"; shift 2 ;;
       --goal-file) goal_file="$2"; shift 2 ;;
@@ -70,15 +72,17 @@ cmd_run() {
         cat <<'EOF'
 Usage: herdr-agy run [project-dir] [--project <dir>] [--task <id>] [--goal "<text>"] [options]
 
-Automatically launches Herdr and provisions a workspace in the project directory if none is active.
+Automatically launches Herdr and sets up the project workspace if none is active.
+When --goal is omitted, opens/focuses Herdr GUI or attaches directly into Herdr's main terminal.
 
 Options:
   --profile <name>     Workspace profile on auto-setup: shift-left|mvp-4|full-8 (default: shift-left)
   --headless | --gui   Force headless hc-only or herdr-app GUI mode on auto-setup
   --label <name>       Space/session label on auto-setup (default: project directory name)
   --boot-main          Also boot interactive agy orchestrator in main tab on auto-setup
+  --no-attach          Do not auto-attach to Herdr main terminal in headless mode when --goal is omitted
   --task <id>          Task id (auto-generated if omitted)
-  --goal "<text>"      Task goal (prompted interactively if omitted in a TTY)
+  --goal "<text>"      Task goal to run Shift-Left pipeline immediately
   --goal-file <path>   Read task goal from file
   --from <stage>       Start stage: research|design|design-verify|coding|review|test (default: research)
   --until <stage>      Stop after:  research|design-verify|coding|review|test
@@ -155,15 +159,22 @@ EOF
     if [ "$from_idx" -gt 1 ]; then
       [ -n "$task_id" ] || die "--task is required when resuming from stage $from_stage"
       goal="Resume task $task_id from stage $from_stage using existing artifacts."
-    elif [ -t 0 ] && [ "$DRY_RUN" != "1" ]; then
-      printf '\nWorkspace ready at %s. Enter task goal to start pipeline (or press Enter to exit with workspace active): ' "$project_dir"
-      read -r goal || true
-      if [ -z "$goal" ]; then
-        printf 'Workspace kept active. Run pipeline with:\n  herdr-agy run --project %s --goal "<goal>"\nInspect workers: herdr-agy attach <role> --project %s\n' "$project_dir" "$project_dir"
+    elif [ -z "$task_id" ]; then
+      local ui_mode sp_id main_term
+      ui_mode=$(jq -r '.ui_mode // "gui"' "$ws_file")
+      sp_id=$(jq -r '.space_id // ""' "$ws_file")
+      main_term=$(jq -r '.panes.main.terminal_id // ""' "$ws_file")
+      if [ "$ui_mode" = "gui" ]; then
+        ensure_herdr_app_running >/dev/null 2>&1 || true
+        herdr_focus_workspace "$sp_id" "$main_term"
+        printf 'Herdr workspace is open and ready at %s (space=%s, ui_mode=gui).\n' "$project_dir" "$sp_id"
         return 0
       fi
-    elif [ -z "$task_id" ]; then
-      printf 'Workspace ready at %s (no --goal provided; exiting without starting pipeline).\n' "$project_dir"
+      if [ "$no_attach" = "0" ] && [ "$DRY_RUN" != "1" ] && { { [ -t 0 ] && [ -t 1 ]; } || [ "${HERDR_AGY_FORCE_ATTACH:-0}" = "1" ]; }; then
+        log_info "Entering Herdr workspace ($main_term) at $project_dir (ctrl+\\ detaches)..."
+        hc_attach_terminal "$main_term" 30
+      fi
+      printf 'Herdr workspace ready at %s (ui_mode=headless, main=%s). Attach with: herdr-agy attach main --project %s\n' "$project_dir" "$main_term" "$project_dir"
       return 0
     else
       die "--goal or --goal-file is required when starting from research"

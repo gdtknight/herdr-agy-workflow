@@ -81,13 +81,13 @@ herdr-agy doctor --check-models
 ## 빠른 시작 (`herdr-agy run` 단일 진입점)
 
 ```bash
-# 1. 한 번에 실행: Herdr 자동 기동 + 프로젝트 디렉토리 워크스페이스 셋업 + 파이프라인 시작
-#    (herdr-app 미실행 시 자동 기동, 미설치/SSH 환경은 자동으로 headless hc-only 모드 선택)
+# 1. Herdr 자동 기동 + 프로젝트 디렉토리 이동·워크스페이스 셋업 후 바로 Herdr 진입 (프롬프트 없음)
+#    (GUI 환경: herdr-app 실행 후 main 탭 포커스 / 순수 터미널·SSH: hc attach로 main 터미널 직행)
+herdr-agy run /path/to/target-repo
+
+# 2. 셋업과 동시에 Shift-Left 파이프라인까지 한 번에 실행
 cd /path/to/target-repo
 herdr-agy run --goal "요구사항 및 완료 기준 설명"
-
-# 다른 디렉토리 지정 / 대화형 목표 입력 (워크스페이스만 먼저 셋업 후 목표 입력)
-herdr-agy run /path/to/target-repo
 herdr-agy run --project /path/to/target-repo --task feat-01 --goal "요구사항 및 완료 기준 설명"
 
 # (선택) 워크스페이스만 수동 준비 또는 기존 GUI Space 바인딩

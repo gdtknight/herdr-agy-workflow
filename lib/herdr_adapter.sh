@@ -80,11 +80,20 @@ hc_kill_and_rm() {
 
 hc_attach_terminal() {
   local terminal_id="$1"
+  local history_lines="${2:-}"
   if [ "$DRY_RUN" = "1" ]; then
-    log_info "[dry-run] hc attach \"$terminal_id\""
+    if [ -n "$history_lines" ]; then
+      log_info "[dry-run] hc attach --history \"$history_lines\" \"$terminal_id\""
+    else
+      log_info "[dry-run] hc attach \"$terminal_id\""
+    fi
     return 0
   fi
-  exec hc attach "$terminal_id"
+  if [ -n "$history_lines" ]; then
+    exec hc attach --history "$history_lines" "$terminal_id"
+  else
+    exec hc attach "$terminal_id"
+  fi
 }
 
 hc_read_terminal() {
@@ -213,6 +222,19 @@ herdr_close_space() {
     return 0
   fi
   herdr-app do space.close --id "$space_id" --confirmed true >/dev/null || die "Failed to close space $space_id"
+}
+
+herdr_focus_workspace() {
+  local space_id="$1"
+  local main_term="$2"
+  if [ "$DRY_RUN" = "1" ]; then
+    log_info "[dry-run] herdr-app do space.select --id \"$space_id\" && herdr-app do pane.focus --terminal \"$main_term\""
+    return 0
+  fi
+  herdr-app do space.select --id "$space_id" >/dev/null 2>&1 || true
+  if [ -n "$main_term" ]; then
+    herdr-app do pane.focus --terminal "$main_term" >/dev/null 2>&1 || true
+  fi
 }
 
 hc_send_command() {
