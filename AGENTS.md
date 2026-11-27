@@ -17,8 +17,9 @@
 
 ```text
 herdr-agy-workflow/
-├── bin/herdr-agy          # CLI 진입점 (doctor|up|bind|dispatch|wait|status|down|install-*)
-├── lib/                   # 공용 유틸(common.sh) 및 hc+herdr-app 어댑터(herdr_adapter.sh)
+├── install.sh             # 원격/로컬 부트스트랩 설치 스크립트 (Bash 3.2+)
+├── bin/herdr-agy          # CLI 진입점 (doctor|up|bind|run|dispatch|wait|status|attach|logs|down|install-*)
+├── lib/                   # 공용 유틸(common.sh), hc+herdr-app 어댑터, pipeline.sh, stream_view.py
 ├── profiles/              # 프로파일 정의 (shift-left, mvp-4, full-8)
 ├── roles/                 # 역할별 단일 책임 프롬프트 템플릿
 ├── skills/                # Antigravity 오케스트레이터 스킬 (SKILL.md)
@@ -30,5 +31,5 @@ herdr-agy-workflow/
 
 ## 3. 변경 검증 기준
 
-- 정적 구문 검사: `/bin/bash -n bin/herdr-agy lib/common.sh lib/herdr_adapter.sh tests/test_cli.sh`
+- 정적 구문 검사: `/bin/bash -n install.sh bin/herdr-agy lib/common.sh lib/herdr_adapter.sh lib/pipeline.sh tests/test_cli.sh`
 - E2E 테스트: `/bin/bash ./tests/test_cli.sh` 전체 통과 확인 후 커밋

@@ -50,20 +50,28 @@ flowchart TD
 
 ## 신규 터미널 환경 설치 (GUI 불필요)
 
-- 필수 도구: `bash` (3.2+), `jq`, `python3`, `git`, `agy`, `hc` (`brew install herdr`)
+- 필수 도구: `bash` (3.2+), `jq`, `python3`, `git`, `agy`, `hc` (`install.sh` 실행 시 자동 설치)
 - 선택 도구: `herdr-app` (데스크톱 GUI 사용 시 `brew install --cask herdr-app`)
 
+### 원격 1줄 설치 (`curl | bash`)
+
 ```bash
-# 1. Herdr 코어(hc) 설치 (GUI 앱 없이 터미널 단독 사용 시 이것만 설치)
-brew install herdr
-# 또는 curl -fsSL https://herdr.dev/install.sh | sh
+# 기본 원격 설치 (herdr 자동 설치 + ~/.herdr-agy-workflow 클론 + CLI·스킬·템플릿 연결)
+curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash
 
-# 2. 저장소 클론 및 CLI · 스킬 · hc 템플릿 일괄 설치
-git clone <repo-url> ~/herdr-agy-workflow
+# 사전 드라이런 (디스크 변경 없음)
+curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash -s -- --dry-run
+
+# herdr 자동 설치 제외
+curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash -s -- --skip-herdr
+```
+
+### 로컬 저장소 설치
+
+```bash
+git clone https://github.com/gdtknight/herdr-agy-workflow.git ~/herdr-agy-workflow
 cd ~/herdr-agy-workflow
-./bin/herdr-agy install-all
-
-# 3. 환경 점검 (herdr-app 없이도 exit 0 통과)
+./install.sh
 herdr-agy doctor --check-models
 ```
 

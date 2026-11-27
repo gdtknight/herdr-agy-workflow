@@ -346,7 +346,7 @@ chmod +x "$MOCK_BIN/hc"
 export PATH="$MOCK_BIN:$PATH"
 
 printf '=== 1. Syntax & Python Compilation ===\n'
-/bin/bash -n "$REPO_ROOT/bin/herdr-agy" "$REPO_ROOT/lib/common.sh" "$REPO_ROOT/lib/herdr_adapter.sh" "$REPO_ROOT/lib/pipeline.sh" "$REPO_ROOT/tests/test_cli.sh"
+/bin/bash -n "$REPO_ROOT/install.sh" "$REPO_ROOT/bin/herdr-agy" "$REPO_ROOT/lib/common.sh" "$REPO_ROOT/lib/herdr_adapter.sh" "$REPO_ROOT/lib/pipeline.sh" "$REPO_ROOT/tests/test_cli.sh"
 python3 -m py_compile "$REPO_ROOT/lib/stream_view.py"
 printf '[PASS] syntax and py_compile checks\n'
 PASS_COUNT=$((PASS_COUNT + 1))
@@ -499,6 +499,27 @@ else
   printf '[FAIL] headless down cleanup mismatch\n' >&2
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
+
+printf '=== 11. install.sh Dry-Run & Isolated HOME Test ===\n'
+TMP_HOME_DRY="$TMP_DIR/home_dry"
+TMP_HOME_LIVE="$TMP_DIR/home_live"
+mkdir -p "$TMP_HOME_DRY" "$TMP_HOME_LIVE"
+
+HOME="$TMP_HOME_DRY" /bin/bash "$REPO_ROOT/install.sh" --dry-run >/dev/null
+assert_eq "0" "$?" "install.sh --dry-run exits 0"
+if [ -z "$(ls -A "$TMP_HOME_DRY")" ]; then
+  printf '[PASS] install.sh --dry-run made zero disk changes\n'
+  PASS_COUNT=$((PASS_COUNT + 1))
+else
+  printf '[FAIL] install.sh --dry-run modified HOME\n' >&2
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+
+HOME="$TMP_HOME_LIVE" /bin/bash "$REPO_ROOT/install.sh" --skip-herdr --skip-doctor >/dev/null
+assert_eq "0" "$?" "install.sh --skip-herdr --skip-doctor exits 0 in isolated HOME"
+assert_file_exists "$TMP_HOME_LIVE/.local/bin/herdr-agy" "install.sh linked ~/.local/bin/herdr-agy"
+assert_file_exists "$TMP_HOME_LIVE/.gemini/config/skills/herdr-agy-workflow/SKILL.md" "install.sh linked Antigravity SKILL.md"
+assert_file_exists "$TMP_HOME_LIVE/.config/herdr-core/templates/design.md" "install.sh installed hc templates"
 
 printf '\nSummary: %s passed, %s failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
