@@ -13,12 +13,14 @@ fi
 HERDR_AGY_DIR="${HERDR_AGY_DIR:-${HOME}/.herdr-agy-workflow}"
 HERDR_AGY_BRANCH="${HERDR_AGY_BRANCH:-main}"
 HERDR_AGY_REMOTE_URL="${HERDR_AGY_REMOTE_URL:-https://github.com/gdtknight/herdr-agy-workflow.git}"
+HERDR_TUI_INSTALL_URL="https://herdr.dev/install.sh"
 HERDR_CORE_INSTALL_URL="https://releases.herdr.dev/core/install.sh"
 AGY_INSTALL_URL="https://antigravity.google/cli/install.sh"
 ORIG_PATH="$PATH"
 
 DRY_RUN=false
 SKIP_HERDR=false
+WITH_HC=false
 SKIP_AGY=false
 SKIP_DOCTOR=false
 INSTALLED_AGY_NOW=false
@@ -42,7 +44,8 @@ Remote One-Line Quickstart:
 
 Options:
   -n, --dry-run     Preview planned actions without modifying files or installing packages
-  --skip-herdr      Skip automatic installation of herdr-core (hc)
+  --skip-herdr      Skip automatic installation of Herdr TUI (herdr)
+  --with-hc         Also install herdr-core (hc) for GUI / headless hc-only mode
   --skip-agy        Skip automatic installation of Antigravity CLI (agy)
   --skip-doctor     Skip final 'herdr-agy doctor --warn-only' check
   --branch <name>   Git branch to clone/pull (default: ${HERDR_AGY_BRANCH})
@@ -56,6 +59,7 @@ parse_args() {
     case "$1" in
       -n|--dry-run) DRY_RUN=true; shift ;;
       --skip-herdr) SKIP_HERDR=true; shift ;;
+      --with-hc) WITH_HC=true; shift ;;
       --skip-agy) SKIP_AGY=true; shift ;;
       --skip-doctor) SKIP_DOCTOR=true; shift ;;
       --branch)
@@ -93,10 +97,19 @@ bootstrap_remote_repo() {
       log_dry "Would clone ${HERDR_AGY_REMOTE_URL} (${HERDR_AGY_BRANCH}) into ${HERDR_AGY_DIR}"
     fi
     if [ "$SKIP_HERDR" = false ]; then
-      if command -v hc >/dev/null 2>&1 || [ -x "${HOME}/.local/bin/hc" ]; then
-        log_dry "herdr-core (hc) already installed; would keep existing binary"
+      if command -v herdr >/dev/null 2>&1 || [ -x "${HOME}/.local/bin/herdr" ]; then
+        log_dry "Herdr TUI (herdr) already installed; would keep existing binary"
+      elif command -v brew >/dev/null 2>&1; then
+        log_dry "Would install Herdr TUI (herdr) via 'brew install herdr' (fallback: ${HERDR_TUI_INSTALL_URL})"
       else
-        log_dry "Would install herdr-core (hc) via 'curl -fsSL ${HERDR_CORE_INSTALL_URL} | sh'"
+        log_dry "Would install Herdr TUI (herdr) via 'curl -fsSL ${HERDR_TUI_INSTALL_URL} | sh'"
+      fi
+      if [ "$WITH_HC" = true ]; then
+        if command -v hc >/dev/null 2>&1 || [ -x "${HOME}/.local/bin/hc" ]; then
+          log_dry "herdr-core (hc) already installed; would keep existing binary"
+        else
+          log_dry "Would install herdr-core (hc) via 'curl -fsSL ${HERDR_CORE_INSTALL_URL} | sh'"
+        fi
       fi
     fi
     if [ "$SKIP_AGY" = false ]; then
@@ -126,6 +139,9 @@ bootstrap_remote_repo() {
   if [ "$SKIP_HERDR" = true ]; then
     set -- "$@" --skip-herdr
   fi
+  if [ "$WITH_HC" = true ]; then
+    set -- "$@" --with-hc
+  fi
   if [ "$SKIP_AGY" = true ]; then
     set -- "$@" --skip-agy
   fi
@@ -139,43 +155,74 @@ bootstrap_remote_repo() {
 
 ensure_herdr() {
   if [ "$SKIP_HERDR" = true ]; then
-    log_info "Skipping herdr-core (hc) installation (--skip-herdr)"
+    log_info "Skipping Herdr TUI (herdr) installation (--skip-herdr)"
     return 0
   fi
 
-  if command -v hc >/dev/null 2>&1 || [ -x "${HOME}/.local/bin/hc" ]; then
+  if command -v herdr >/dev/null 2>&1 || [ -x "${HOME}/.local/bin/herdr" ]; then
     if [ -d "${HOME}/.local/bin" ]; then
       case ":${PATH}:" in
         *":${HOME}/.local/bin:"*) ;;
         *) PATH="${HOME}/.local/bin:${PATH}"; export PATH ;;
       esac
     fi
-    log_ok "herdr-core (hc) already installed"
-    return 0
-  fi
-
-  if [ "$DRY_RUN" = true ]; then
-    log_dry "Would install herdr-core (hc) via 'curl -fsSL ${HERDR_CORE_INSTALL_URL} | sh'"
-    return 0
-  fi
-
-  command -v curl >/dev/null 2>&1 || die "'curl' is required to install herdr-core (hc) from ${HERDR_CORE_INSTALL_URL}"
-  log_info "Installing herdr-core (hc) via ${HERDR_CORE_INSTALL_URL}..."
-  curl -fsSL "${HERDR_CORE_INSTALL_URL}" | sh
-
-  if [ -d "${HOME}/.local/bin" ]; then
-    case ":${PATH}:" in
-      *":${HOME}/.local/bin:"*) ;;
-      *) PATH="${HOME}/.local/bin:${PATH}"; export PATH ;;
-    esac
-  fi
-
-  if command -v hc >/dev/null 2>&1; then
-    log_ok "herdr-core (hc) installed: $(command -v hc)"
-  elif [ -x "${HOME}/.local/bin/hc" ]; then
-    log_ok "herdr-core (hc) installed: ${HOME}/.local/bin/hc"
+    log_ok "Herdr TUI (herdr) already installed"
+  elif [ "$DRY_RUN" = true ]; then
+    if command -v brew >/dev/null 2>&1; then
+      log_dry "Would install Herdr TUI (herdr) via 'brew install herdr' (fallback: curl -fsSL ${HERDR_TUI_INSTALL_URL} | sh)"
+    else
+      log_dry "Would install Herdr TUI (herdr) via 'curl -fsSL ${HERDR_TUI_INSTALL_URL} | sh'"
+    fi
   else
-    die "herdr-core installer finished, but 'hc' was not found in PATH or ${HOME}/.local/bin. Install manually: curl -fsSL ${HERDR_CORE_INSTALL_URL} | sh"
+    local installed="0"
+    if command -v brew >/dev/null 2>&1; then
+      log_info "Installing Herdr TUI (herdr) via Homebrew..."
+      if brew install herdr; then
+        installed="1"
+      else
+        log_warn "'brew install herdr' failed; falling back to ${HERDR_TUI_INSTALL_URL}"
+      fi
+    fi
+
+    if [ "$installed" = "0" ]; then
+      command -v curl >/dev/null 2>&1 || die "'curl' is required to install Herdr TUI from ${HERDR_TUI_INSTALL_URL}"
+      log_info "Installing Herdr TUI (herdr) via ${HERDR_TUI_INSTALL_URL}..."
+      curl -fsSL "${HERDR_TUI_INSTALL_URL}" | sh
+    fi
+
+    if [ -d "${HOME}/.local/bin" ]; then
+      case ":${PATH}:" in
+        *":${HOME}/.local/bin:"*) ;;
+        *) PATH="${HOME}/.local/bin:${PATH}"; export PATH ;;
+      esac
+    fi
+
+    if command -v herdr >/dev/null 2>&1; then
+      log_ok "Herdr TUI (herdr) installed: $(command -v herdr)"
+    elif [ -x "${HOME}/.local/bin/herdr" ]; then
+      log_ok "Herdr TUI (herdr) installed: ${HOME}/.local/bin/herdr"
+    else
+      die "Herdr TUI installer finished, but 'herdr' was not found in PATH or ${HOME}/.local/bin. Install manually: curl -fsSL ${HERDR_TUI_INSTALL_URL} | sh"
+    fi
+  fi
+
+  if [ "$WITH_HC" = true ]; then
+    if command -v hc >/dev/null 2>&1 || [ -x "${HOME}/.local/bin/hc" ]; then
+      log_ok "herdr-core (hc) already installed"
+    elif [ "$DRY_RUN" = true ]; then
+      log_dry "Would install herdr-core (hc) via 'curl -fsSL ${HERDR_CORE_INSTALL_URL} | sh'"
+    else
+      command -v curl >/dev/null 2>&1 || die "'curl' is required to install herdr-core (hc) from ${HERDR_CORE_INSTALL_URL}"
+      log_info "Installing herdr-core (hc) via ${HERDR_CORE_INSTALL_URL}..."
+      curl -fsSL "${HERDR_CORE_INSTALL_URL}" | sh
+      if command -v hc >/dev/null 2>&1; then
+        log_ok "herdr-core (hc) installed: $(command -v hc)"
+      elif [ -x "${HOME}/.local/bin/hc" ]; then
+        log_ok "herdr-core (hc) installed: ${HOME}/.local/bin/hc"
+      else
+        die "herdr-core installer finished, but 'hc' was not found in PATH or ${HOME}/.local/bin."
+      fi
+    fi
   fi
 }
 

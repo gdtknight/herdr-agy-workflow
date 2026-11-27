@@ -1,12 +1,12 @@
 # Herdr AGY Workflow
 
-`herdr-core`(`hc`) 단독(순수 터미널 · SSH) 또는 `herdr-app` GUI와 단일 Antigravity CLI(`agy`) 이종 모델 조합을 결합한 **Phase 2 Shift-Left(1 Orchestrator + 6 Specialists = 7 Terminals)** 자동화 멀티 에이전트 오케스트레이션 툴킷.
+`herdr` TUI(`https://herdr.dev/tui/`) · `herdr-app` GUI · `herdr-core`(`hc`)와 단일 Antigravity CLI(`agy`) 이종 모델 조합을 결합한 **Phase 2 Shift-Left(1 Orchestrator + 6 Specialists = 7 Tabs)** 자동화 멀티 에이전트 오케스트레이션 툴킷.
 
 ---
 
 ## 핵심 설계 원칙
 
-- **GUI 없는 순수 터미널 지원 (`--headless` 자동 감지)**: `herdr-app` 미설치 환경이나 SSH 세션에서 `hc`(`herdr-core`)만으로 7개 백그라운드 터미널 프로비저닝 및 파이프라인 동일 실행.
+- **Herdr TUI 네이티브 연동 (`--tui` 자동 감지, GUI 불필요)**: 순수 터미널·SSH 환경에서 `herdr-agy run` 한 줄로 `herdr server` 기동 → 프로젝트 워크스페이스 및 7개 역할 탭 생성 → `herdr` TUI 화면 즉시 진입 (`ctrl+b d` 분리, `herdr-app`·`hc` 단독 모드도 지원).
 - **단일 명령 자동화(`herdr-agy run`)**: `research → design ↔ design-verify(자동 재설계 최대 3회) → [Human Gate 1] → coding ↔ 병렬(review-arch, review-bugs)(자동 수정 최대 3회)` 전체 파이프라인 무인 구동.
 - **실시간 스트리밍 가시화**: 워커별 `agy --output-format stream-json` 출력을 [stream_view.py](./lib/stream_view.py)로 실시간 렌더링 (`logs/<role>.jsonl` 원본 보존, 터미널에서 `herdr-agy logs` / `attach`로 즉시 열람).
 - **권한 프롬프트 없는 격리 실행**: 워커 배치 실행 시 `--sandbox --dangerously-skip-permissions` + `GIT_CONFIG_GLOBAL=/dev/null` 적용으로 멈춤 방지 및 작업공간 격리 유지.
@@ -50,19 +50,22 @@ flowchart TD
 
 ## 신규 터미널 환경 설치 (GUI 불필요)
 
-- 필수 도구: `bash` (3.2+), `jq`, `python3`, `git`, `agy`, `hc` (`install.sh` 실행 시 `hc`(`https://releases.herdr.dev/core/install.sh`) 및 `agy`(`https://antigravity.google/cli/install.sh`) 자동 설치; 최초 환경에서는 `agy` 1회 로그인 필요)
-- 선택 도구: `herdr-app` (데스크톱 GUI 사용 시 `brew install --cask herdr-app`)
+- 필수 도구: `bash` (3.2+), `jq`, `python3`, `git`, `agy`, `herdr` (`install.sh` 실행 시 Herdr TUI `herdr`(`https://herdr.dev/install.sh`) 및 `agy`(`https://antigravity.google/cli/install.sh`) 자동 설치; 최초 환경에서는 `agy` 1회 로그인 필요)
+- 선택 도구: `hc` (`herdr-core` — `install.sh --with-hc`로 추가 설치 가능, `herdr-app` GUI 및 헤드리스 전용 모드에 필요), `herdr-app` (데스크톱 GUI 사용 시 `brew install --cask herdr-app`)
 
 ### 원격 1줄 설치 (`curl | bash`)
 
 ```bash
-# 기본 원격 설치 (herdr-core (hc) + Antigravity CLI (agy) 자동 설치 + ~/.herdr-agy-workflow 클론 + CLI·스킬·템플릿 연결)
+# 기본 원격 설치 (Herdr TUI + Antigravity CLI 자동 설치 + ~/.herdr-agy-workflow 클론 + CLI·스킬·템플릿 연결)
 curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash
+
+# herdr-core (hc)까지 함께 설치
+curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash -s -- --with-hc
 
 # 사전 드라이런 (디스크 변경 없음)
 curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash -s -- --dry-run
 
-# herdr-core (hc) 또는 Antigravity CLI (agy) 자동 설치 제외
+# Herdr TUI 또는 Antigravity CLI 자동 설치 제외
 curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash -s -- --skip-herdr
 curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash -s -- --skip-agy
 ```
@@ -81,8 +84,8 @@ herdr-agy doctor --check-models
 ## 빠른 시작 (`herdr-agy run` 단일 진입점)
 
 ```bash
-# 1. Herdr 자동 기동 + 프로젝트 디렉토리 이동·워크스페이스 셋업 후 바로 Herdr 진입 (프롬프트 없음)
-#    (GUI 환경: herdr-app 실행 후 main 탭 포커스 / 순수 터미널·SSH: hc attach로 main 터미널 직행)
+# 1. Herdr 자동 기동 + 프로젝트 디렉토리 이동·7개 역할 탭 셋업 후 바로 Herdr TUI 화면 진입
+#    (터미널/SSH: `herdr` TUI 실행 [ctrl+b d 분리] / 데스크톱 GUI: `herdr-app` 포커스)
 herdr-agy run /path/to/target-repo
 
 # 2. 셋업과 동시에 Shift-Left 파이프라인까지 한 번에 실행
@@ -91,7 +94,7 @@ herdr-agy run --goal "요구사항 및 완료 기준 설명"
 herdr-agy run --project /path/to/target-repo --task feat-01 --goal "요구사항 및 완료 기준 설명"
 
 # (선택) 워크스페이스만 수동 준비 또는 기존 GUI Space 바인딩
-herdr-agy up --project /path/to/target-repo          # 강제: --headless | --gui
+herdr-agy up --project /path/to/target-repo          # 강제: --tui | --gui | --headless
 herdr-agy bind --project /path/to/target-repo --space <space-name>
 
 # 2. 순수 터미널에서 실시간 진행 화면 확인 (GUI 없이도 열람 가능)
@@ -113,7 +116,7 @@ herdr-agy down --project /path/to/target-repo
 | `shift-left` *(기본)* | 7개 역할 (`main`, `research`, `design`, `design-verify`, `coding`, `review-arch`, `review-bugs`) |
 | `mvp-4` | 4개 역할 (`main`, `research`, `coding`, `review-bugs`) — 경량 기능/빠른 수정용 |
 | `full-8` | `shift-left` + `test` (`gemini-3.8-flash-high`) — 전체 테스트 로그 격리 |
-| `--headless` / `--gui` | `up` 시 실행 모드 강제 지정 (미지정 시 `herdr-app` 가용 여부에 따라 자동 선택) |
+| `--tui` / `--gui` / `--headless` | `up`/`run` 시 실행 모드 강제 지정 (`tui` 기본 터미널 UI, `gui` 데스크톱, `headless` `hc` 단독) |
 | `--from` / `--until` | `research`, `design`, `design-verify`, `coding`, `review`, `test` 구간 지정 실행 |
 | `--auto-approve` | Human Gate 1 확인 프롬프트 생략 후 `coding` + 병렬 리뷰 자동 진행 |
 | `--no-yolo` | `AGY_WORKER_FLAGS` (`--sandbox --dangerously-skip-permissions`) 비활성화 |

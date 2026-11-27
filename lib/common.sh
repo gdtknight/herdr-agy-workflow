@@ -21,7 +21,9 @@ die() {
 require_cmd() {
   local cmd="$1"
   if ! command -v "$cmd" >/dev/null 2>&1; then
-    if [ "$cmd" = "hc" ]; then
+    if [ "$cmd" = "herdr" ]; then
+      die "Required command not found: herdr (install Herdr TUI: brew install herdr or curl -fsSL https://herdr.dev/install.sh | sh)"
+    elif [ "$cmd" = "hc" ]; then
       die "Required command not found: hc (install herdr-core: curl -fsSL https://releases.herdr.dev/core/install.sh | sh)"
     elif [ "$cmd" = "agy" ]; then
       die "Required command not found: agy (install Antigravity CLI: curl -fsSL https://antigravity.google/cli/install.sh | bash)"

@@ -1,6 +1,6 @@
 # Workflow Specification
 
-`herdr-agy`의 실행 모드(`headless` / `gui`), 자동화 파이프라인(`run`), `stream_view.py` 실시간 스트리밍, 파일 핸드오프 계약 및 장애 대응 규칙 명세.
+`herdr-agy`의 실행 모드(`tui` / `gui` / `headless`), 자동화 파이프라인(`run`), `stream_view.py` 실시간 스트리밍, 파일 핸드오프 계약 및 장애 대응 규칙 명세.
 
 ---
 
@@ -31,11 +31,13 @@
 
 ---
 
-## 2. 실행 모드 (`headless` vs `gui` vs `bind`)
+## 2. 실행 모드 (`tui` vs `gui` vs `headless` vs `bind`)
 
-- **`run` 단일 진입점 자동 셋업**: 활성 `.herdr/workspace.json`이 없으면 `herdr-agy run`이 자동으로 `cmd_up`을 호출해 Herdr(`herdr-app` 미실행 시 자동 기동, 미설치/SSH 환경은 `hc server start`)와 7개 역할 터미널을 프로젝트 디렉토리 기준으로 생성. `--task` 미지정 시 `task-YYYYMMDD-HHMMSS` 자동 생성, `--goal` 미지정 시 GUI는 해당 Space·`main` 탭 포커스, 헤드리스 터미널은 `hc attach --history 30`으로 즉시 Herdr 내부 진입(`--no-attach`로 생략 가능).
-- **`up` (`ui_mode: headless`, GUI 불필요)**: `herdr-app`이 없으면 자동 선택. `hc server status` 확인(미실행 시 `hc server start`) 후 `hc run --bg --json --name <prefix>-<role>`로 백그라운드 터미널 생성. `down` 시 `hc kill` + `hc rm` 정리.
-- **`up` (`ui_mode: gui`)**: `herdr-app` 미실행 시 `nohup herdr-app`으로 자동 기동 후 Space와 역할 탭 생성(`owned: true`). `down` 시 Space 종료.
+- **자동 감지 우선순위**: 로컬 데스크톱 `herdr-app` 실행 중(SSH·TUI 내부 아님) → `gui` / `herdr` CLI 가용 → `tui` / `herdr-app` 미실행 상태 자동 기동 성공 → `gui` / 그 외 → `headless`(`hc` 단독).
+- **`run` 단일 진입점 자동 셋업**: 활성 `.herdr/workspace.json`이 없으면 `herdr-agy run`이 자동으로 `cmd_up`을 호출해 프로젝트 디렉토리 기준 7개 역할 워크스페이스 생성. `--task` 미지정 시 `task-YYYYMMDD-HHMMSS` 자동 생성. `--goal` 미지정 시 `tui` 모드는 `exec herdr`로 Herdr TUI 화면 즉시 진입(`$HERDR_PANE_ID` 내부에서는 포커스 전환만 수행), `gui` 모드는 Space/`main` 탭 포커스, `headless` 모드는 `hc attach --history 30` 진입(`--no-attach`로 생략 가능).
+- **`up` (`ui_mode: tui`, `runtime: herdr-tui`)**: `herdr server` 자동 기동 후 `herdr workspace create` 및 `herdr tab create`로 7개 탭 생성. `down` 시 `herdr workspace close` 호출.
+- **`up` (`ui_mode: headless`, `runtime: herdr-core`)**: `hc server status` 확인(미실행 시 `hc server start`) 후 `hc run --bg --json`으로 백그라운드 터미널 생성. `down` 시 `hc kill` + `hc rm` 정리.
+- **`up` (`ui_mode: gui`, `runtime: herdr-core`)**: `herdr-app` 자동 기동 후 Space와 역할 탭 생성(`owned: true`). `down` 시 Space 종료.
 - **`bind` (`owned: false`)**: 기존 `herdr-app` Space에 탭 매핑. `down` 시 창을 닫지 않고 `workspace.json`만 해제 (`--close-space` 지정 시 종료).
 
 ---
@@ -60,11 +62,11 @@
 1. **워커 실행 명령 (`batch` 모드 기본값)**:
    - `GIT_CONFIG_GLOBAL=/dev/null agy --sandbox --dangerously-skip-permissions --model <model> --output-format stream-json -p "$(cat '<prompt_file>')" 2>&1 | python3 lib/stream_view.py --role <role> --log <log_file>`
    - `--no-yolo` 전달 시 `AGY_WORKER_FLAGS` 생략.
-2. **순수 터미널 모니터링**:
-   - 화면 스냅샷/스크롤백 출력: `herdr-agy logs <role> --project <dir> --lines 80` (`hc read` 래퍼)
-   - 실시간 TTY 연결: `herdr-agy attach <role> --project <dir>` (`hc attach` 래퍼, `ctrl+\` 분리)
+2. **터미널 모니터링**:
+   - 화면 스냅샷/스크롤백 출력: `herdr-agy logs <role> --project <dir> --lines 80` (`herdr pane read` 또는 `hc read` 래퍼)
+   - 실시간 연결: `herdr-agy attach <role> --project <dir>` (`tui`에서는 `herdr` TUI 해당 탭 포커스/진입, `headless`에서는 `hc attach` `ctrl+\` 분리)
 3. **완료·실패 마커 및 이중 게이트 (`wait`)**:
-   - 공통 대기 접두사 `<<<HANDOFF:<role>:<task-id>:` 감지 즉시 `logs/<role>.exit` 및 아티팩트(`-s`) 검증.
+   - 디스패치별 증가 시퀀스 `<<<HANDOFF:<role>:<task-id>:<seq>:` (`logs/<role>.seq`, `logs/<role>.marker`) 사용으로 `herdr pane wait-output` (`--timeout` ms 단위) 이전 라운드 오매칭 및 셸 에코 오탐 차단, 감지 즉시 `logs/<role>.exit` 및 아티팩트(`-s`) 검증.
 
 ---
 
@@ -72,8 +74,8 @@
 
 | 증상 | 원인 | 조치 |
 | :--- | :--- | :--- |
-| `herdr-agy doctor`에서 `hc` 누락 | `herdr-core` 미설치 또는 PATH 누락 | `curl -fsSL https://releases.herdr.dev/core/install.sh | sh` 실행 및 `~/.local/bin` PATH 등록 확인 |
+| `herdr-agy doctor`에서 `herdr` / `hc` 누락 | Herdr TUI(`herdr`) 또는 `herdr-core`(`hc`) 미설치 | `brew install herdr` / `curl -fsSL https://herdr.dev/install.sh \| sh` (`tui`) 또는 `https://releases.herdr.dev/core/install.sh` (`hc`) 실행 |
 | `herdr-agy doctor` 또는 `up`에서 `agy` 누락 | Antigravity CLI 미설치 또는 PATH 누락 | `curl -fsSL https://antigravity.google/cli/install.sh | bash` 실행 후 최초 1회 `agy` 로그인 |
 | `wait`가 즉시 실패하며 `.jsonl` 확인 안내 출력 | 워커 `agy`가 0이 아닌 코드로 종료 | `<project>/.herdr/runs/<task>/logs/<role>.jsonl` 마지막 `result`/에러 라인 확인 |
-| `hc wait` 타임아웃 발생 | 모델 응답 지연 | `--timeout 1200` (초 단위)으로 상향 후 `--from <stage>`로 재개 |
+| `wait` 타임아웃 발생 | 모델 응답 지연 | `--timeout 1200` (초 단위; `tui` 모드는 ms 변환 전달)으로 상향 후 `--from <stage>`로 재개 |
 | `Active workspace already exists` 오류 | 이전 `workspace.json` 잔존 | `herdr-agy down --project <dir>` 실행 후 재기동 |

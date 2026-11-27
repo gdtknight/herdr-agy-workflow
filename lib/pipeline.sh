@@ -54,6 +54,7 @@ cmd_run() {
     case "$1" in
       --project) project="$2"; project_set="1"; shift 2 ;;
       --profile) profile_opt="$2"; shift 2 ;;
+      --tui) ui_mode_opt="tui"; shift ;;
       --headless) ui_mode_opt="headless"; shift ;;
       --gui) ui_mode_opt="gui"; shift ;;
       --label) label_opt="$2"; shift 2 ;;
@@ -73,11 +74,11 @@ cmd_run() {
 Usage: herdr-agy run [project-dir] [--project <dir>] [--task <id>] [--goal "<text>"] [options]
 
 Automatically launches Herdr and sets up the project workspace if none is active.
-When --goal is omitted, opens/focuses Herdr GUI or attaches directly into Herdr's main terminal.
+When --goal is omitted, opens Herdr TUI/GUI or attaches directly into Herdr's main terminal.
 
 Options:
-  --profile <name>     Workspace profile on auto-setup: shift-left|mvp-4|full-8 (default: shift-left)
-  --headless | --gui   Force headless hc-only or herdr-app GUI mode on auto-setup
+  --profile <name>        Workspace profile on auto-setup: shift-left|mvp-4|full-8 (default: shift-left)
+  --tui | --gui | --headless  Force Herdr TUI, herdr-app GUI, or headless hc-only mode on auto-setup
   --label <name>       Space/session label on auto-setup (default: project directory name)
   --boot-main          Also boot interactive agy orchestrator in main tab on auto-setup
   --no-attach          Do not auto-attach to Herdr main terminal in headless mode when --goal is omitted
@@ -119,6 +120,7 @@ EOF
     log_info "No active workspace in $project_dir; launching Herdr and setting up workspace..."
     set -- --project "$project_dir"
     if [ -n "$profile_opt" ]; then set -- "$@" --profile "$profile_opt"; fi
+    if [ "$ui_mode_opt" = "tui" ]; then set -- "$@" --tui; fi
     if [ "$ui_mode_opt" = "headless" ]; then set -- "$@" --headless; fi
     if [ "$ui_mode_opt" = "gui" ]; then set -- "$@" --gui; fi
     if [ -n "$label_opt" ]; then set -- "$@" --label "$label_opt"; fi
@@ -160,10 +162,29 @@ EOF
       [ -n "$task_id" ] || die "--task is required when resuming from stage $from_stage"
       goal="Resume task $task_id from stage $from_stage using existing artifacts."
     elif [ -z "$task_id" ]; then
-      local ui_mode sp_id main_term
+      local runtime ui_mode sp_id main_term main_tab
+      runtime=$(jq -r '.runtime // "herdr-core"' "$ws_file")
       ui_mode=$(jq -r '.ui_mode // "gui"' "$ws_file")
       sp_id=$(jq -r '.space_id // ""' "$ws_file")
       main_term=$(jq -r '.panes.main.terminal_id // ""' "$ws_file")
+      main_tab=$(jq -r '.panes.main.tab_id // ""' "$ws_file")
+      if [ "$ui_mode" = "tui" ] || [ "$runtime" = "herdr-tui" ]; then
+        ensure_herdr_tui_server
+        if [ -n "${HERDR_PANE_ID:-}" ]; then
+          herdr_tui_focus "$sp_id" "$main_tab"
+          printf 'Already inside Herdr TUI (focused workspace %s at %s).\n' "$sp_id" "$project_dir"
+          cmd_status --project "$project_dir"
+          printf '\nStart pipeline: herdr-agy run --goal "<goal>"\n'
+          return 0
+        fi
+        if [ "$no_attach" = "0" ] && [ "$DRY_RUN" != "1" ] && { { [ -t 0 ] && [ -t 1 ]; } || [ "${HERDR_AGY_FORCE_ATTACH:-0}" = "1" ]; }; then
+          log_info "Opening Herdr TUI for workspace $sp_id at $project_dir (detach: ctrl+b d)..."
+          herdr_tui_enter "$sp_id" "$main_tab"
+        fi
+        herdr_tui_focus "$sp_id" "$main_tab"
+        printf 'Herdr TUI workspace ready at %s (workspace=%s). Open TUI with: herdr\n' "$project_dir" "$sp_id"
+        return 0
+      fi
       if [ "$ui_mode" = "gui" ]; then
         ensure_herdr_app_running >/dev/null 2>&1 || true
         herdr_focus_workspace "$sp_id" "$main_term"

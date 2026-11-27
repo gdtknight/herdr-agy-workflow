@@ -508,11 +508,13 @@ TMP_HOME_LIVE="$TMP_DIR/home_live"
 mkdir -p "$TMP_HOME_DRY" "$TMP_HOME_LIVE"
 
 HOME="$TMP_HOME_DRY" PATH="/usr/bin:/bin" /bin/bash "$REPO_ROOT/install.sh" --dry-run > "$TMP_DIR/install_dry_nohc.txt"
-assert_eq "0" "$?" "install.sh --dry-run exits 0 when hc and agy are missing"
-assert_contains "$TMP_DIR/install_dry_nohc.txt" "https://releases.herdr.dev/core/install.sh" "install.sh --dry-run uses releases.herdr.dev/core/install.sh"
+assert_eq "0" "$?" "install.sh --dry-run exits 0 when herdr and agy are missing"
+assert_contains "$TMP_DIR/install_dry_nohc.txt" "https://herdr.dev/install.sh" "install.sh --dry-run uses herdr.dev/install.sh for Herdr TUI"
 assert_contains "$TMP_DIR/install_dry_nohc.txt" "https://antigravity.google/cli/install.sh" "install.sh --dry-run uses antigravity.google/cli/install.sh"
-assert_not_contains "$TMP_DIR/install_dry_nohc.txt" "brew install herdr" "install.sh --dry-run does not reference legacy brew install herdr"
-assert_not_contains "$TMP_DIR/install_dry_nohc.txt" "https://herdr.dev/install.sh" "install.sh --dry-run does not reference legacy herdr.dev/install.sh"
+
+HOME="$TMP_HOME_DRY" PATH="/usr/bin:/bin" /bin/bash "$REPO_ROOT/install.sh" --dry-run --with-hc > "$TMP_DIR/install_dry_with_hc.txt"
+assert_eq "0" "$?" "install.sh --dry-run --with-hc exits 0"
+assert_contains "$TMP_DIR/install_dry_with_hc.txt" "https://releases.herdr.dev/core/install.sh" "install.sh --dry-run --with-hc uses releases.herdr.dev/core/install.sh"
 
 HOME="$TMP_HOME_DRY" PATH="/usr/bin:/bin" /bin/bash "$REPO_ROOT/install.sh" --dry-run --skip-agy > "$TMP_DIR/install_dry_skip_agy.txt"
 assert_eq "0" "$?" "install.sh --dry-run --skip-agy exits 0"
@@ -527,14 +529,24 @@ else
 fi
 
 HOME="$TMP_HOME_DRY" PATH="/usr/bin:/bin" "$CLI" doctor --warn-only > "$TMP_DIR/doc_nohc.txt" || true
+assert_contains "$TMP_DIR/doc_nohc.txt" "https://herdr.dev/install.sh" "doctor prints herdr.dev/install.sh hint when herdr is missing"
 assert_contains "$TMP_DIR/doc_nohc.txt" "https://releases.herdr.dev/core/install.sh" "doctor prints releases.herdr.dev/core/install.sh hint when hc is missing"
 assert_contains "$TMP_DIR/doc_nohc.txt" "https://antigravity.google/cli/install.sh" "doctor prints antigravity.google/cli/install.sh hint when agy is missing"
 
-if HOME="$TMP_HOME_DRY" PATH="/usr/bin:/bin" "$CLI" up --project "$TMP_PROJ_HL" > "$TMP_DIR/up_nohc.txt" 2>&1; then
-  printf '[FAIL] up should fail when hc is missing\n' >&2
+if HOME="$TMP_HOME_DRY" PATH="/usr/bin:/bin" "$CLI" up --project "$TMP_PROJ_HL" --tui > "$TMP_DIR/up_notui.txt" 2>&1; then
+  printf '[FAIL] up --tui should fail when herdr is missing\n' >&2
   FAIL_COUNT=$((FAIL_COUNT + 1))
 else
-  printf '[PASS] up failed as expected when hc is missing\n'
+  printf '[PASS] up --tui failed as expected when herdr is missing\n'
+  PASS_COUNT=$((PASS_COUNT + 1))
+fi
+assert_contains "$TMP_DIR/up_notui.txt" "https://herdr.dev/install.sh" "require_cmd herdr prints herdr.dev/install.sh install hint"
+
+if HOME="$TMP_HOME_DRY" PATH="/usr/bin:/bin" "$CLI" up --project "$TMP_PROJ_HL" --headless > "$TMP_DIR/up_nohc.txt" 2>&1; then
+  printf '[FAIL] up --headless should fail when hc is missing\n' >&2
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+else
+  printf '[PASS] up --headless failed as expected when hc is missing\n'
   PASS_COUNT=$((PASS_COUNT + 1))
 fi
 assert_contains "$TMP_DIR/up_nohc.txt" "https://releases.herdr.dev/core/install.sh" "require_cmd hc prints releases.herdr.dev/core/install.sh install hint"
@@ -634,6 +646,178 @@ assert_contains "$MOCK_STATE/herdr_app.log" "pane.focus --terminal" "auto-GUI ru
 assert_file_exists "$TMP_PROJ_AUTOGUI/.herdr/workspace.json" "auto-GUI run created workspace.json"
 assert_eq "gui" "$(jq -r '.ui_mode' "$TMP_PROJ_AUTOGUI/.herdr/workspace.json")" "auto-GUI run selected ui_mode=gui"
 assert_eq "7" "$(jq -r '.panes | length' "$TMP_PROJ_AUTOGUI/.herdr/workspace.json")" "auto-GUI run provisioned 7 tabs"
+
+printf '=== 13. Herdr TUI Mode (herdr.dev/tui) Auto-Server, Workspace, Direct Launch & Pipeline ===\n'
+MOCK_BIN_TUI="$TMP_DIR/mock_bin_tui"
+TMP_PROJ_TUI="$TMP_DIR/proj_tui"
+TMP_PROJ_TUI_PIPE="$TMP_DIR/proj_tui_pipe"
+mkdir -p "$MOCK_BIN_TUI" "$TMP_PROJ_TUI" "$TMP_PROJ_TUI_PIPE"
+printf '0\n' > "$MOCK_STATE/tui_seq"
+
+ln -sf "$MOCK_BIN/agy" "$MOCK_BIN_TUI/agy"
+ln -sf "$(command -v git)" "$MOCK_BIN_TUI/git"
+cat > "$MOCK_BIN_TUI/herdr" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+STATE_DIR="$MOCK_STATE"
+LOG_FILE="$STATE_DIR/herdr_tui.log"
+
+if [ "$#" -eq 0 ]; then
+  printf 'TUI_LAUNCH\n' >> "$LOG_FILE"
+  exit 0
+fi
+
+printf '%s\n' "$*" >> "$LOG_FILE"
+group="${1:-}"
+shift || true
+
+case "$group" in
+  server)
+    touch "$STATE_DIR/tui_server_up"
+    printf '{"ok":true}\n'
+    ;;
+  workspace)
+    [ -f "$STATE_DIR/tui_server_up" ] || { printf '{"error":"server_not_running"}\n' >&2; exit 1; }
+    sub="${1:-}"
+    shift || true
+    case "$sub" in
+      list)
+        printf '{"result":{"workspaces":[]}}\n'
+        ;;
+      create)
+        printf '{"result":{"workspace":{"workspace_id":"w1"},"tab":{"tab_id":"tab1"},"root_pane":{"pane_id":"w1:p1"}}}\n'
+        ;;
+      focus|close)
+        printf '{"ok":true}\n'
+        ;;
+      *)
+        printf 'mock herdr workspace unknown: %s\n' "$sub" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  tab)
+    [ -f "$STATE_DIR/tui_server_up" ] || { printf '{"error":"server_not_running"}\n' >&2; exit 1; }
+    sub="${1:-}"
+    shift || true
+    case "$sub" in
+      rename|focus)
+        printf '{"ok":true}\n'
+        ;;
+      create)
+        seq=$(cat "$STATE_DIR/tui_seq")
+        seq=$((seq + 1))
+        printf '%s\n' "$seq" > "$STATE_DIR/tui_seq"
+        n=$((seq + 1))
+        printf '{"result":{"tab":{"tab_id":"tab%s"},"root_pane":{"pane_id":"w1:p%s"}}}\n' "$n" "$n"
+        ;;
+      *)
+        printf 'mock herdr tab unknown: %s\n' "$sub" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  pane)
+    [ -f "$STATE_DIR/tui_server_up" ] || { printf '{"error":"server_not_running"}\n' >&2; exit 1; }
+    sub="${1:-}"
+    shift || true
+    case "$sub" in
+      run)
+        pane_id="${1:-}"
+        cmd_text="${2:-}"
+        p_safe=$(printf '%s' "$pane_id" | tr ':' '_')
+        case "$cmd_text" in
+          *"--output-format stream-json"*)
+            /bin/bash -c "$cmd_text" > "$STATE_DIR/tui_pane_${p_safe}.out" 2>&1 || true
+            ;;
+          *)
+            printf '%s\n' "$cmd_text" > "$STATE_DIR/tui_pane_${p_safe}.out"
+            ;;
+        esac
+        printf '{"ok":true}\n'
+        ;;
+      wait-output)
+        pane_id="${1:-}"
+        shift || true
+        match_pat=""
+        timeout_ms=""
+        while [ "$#" -gt 0 ]; do
+          case "$1" in
+            --match) match_pat="$2"; shift 2 ;;
+            --timeout) timeout_ms="$2"; shift 2 ;;
+            *) shift ;;
+          esac
+        done
+        if [ -z "$timeout_ms" ] || [ "$timeout_ms" -lt 1000 ]; then
+          printf '{"error":"invalid_timeout_ms"}\n' >&2
+          exit 1
+        fi
+        p_safe=$(printf '%s' "$pane_id" | tr ':' '_')
+        out_file="$STATE_DIR/tui_pane_${p_safe}.out"
+        if [ -f "$out_file" ] && grep -Fq -- "$match_pat" "$out_file"; then
+          printf '{"result":{"pane_id":"%s","matched_line":"%s"}}\n' "$pane_id" "$match_pat"
+        else
+          printf '{"error":"wait_output_pattern_missing"}\n' >&2
+          exit 1
+        fi
+        ;;
+      read)
+        pane_id="${1:-}"
+        p_safe=$(printf '%s' "$pane_id" | tr ':' '_')
+        if [ -f "$STATE_DIR/tui_pane_${p_safe}.out" ]; then
+          cat "$STATE_DIR/tui_pane_${p_safe}.out"
+        else
+          printf 'mock tui pane %s\n' "$pane_id"
+        fi
+        ;;
+      *)
+        printf 'mock herdr pane unknown: %s\n' "$sub" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  *)
+    printf 'mock herdr unknown: %s\n' "$group" >&2
+    exit 1
+    ;;
+esac
+EOF
+chmod +x "$MOCK_BIN_TUI/herdr"
+TUI_PATH="$MOCK_BIN_TUI:/usr/bin:/bin"
+
+HOME="$TMP_HOME_HL" PATH="$TUI_PATH" "$CLI" doctor --profile shift-left --check-models >/dev/null
+assert_eq "0" "$?" "doctor --check-models passes with only Herdr TUI (no hc/herdr-app)"
+
+tui_run_out=$(HOME="$TMP_HOME_HL" HERDR_AGY_FORCE_ATTACH=1 PATH="$TUI_PATH" "$CLI" run "$TMP_PROJ_TUI" </dev/null)
+assert_eq "0" "$?" "herdr-agy run <dir> with Herdr TUI auto-starts server, creates 7 tabs, and launches TUI"
+assert_file_exists "$MOCK_STATE/tui_server_up" "Herdr TUI server was auto-started"
+assert_contains "$MOCK_STATE/herdr_tui.log" "workspace create" "Herdr TUI created workspace"
+assert_contains "$MOCK_STATE/herdr_tui.log" "tab create --workspace w1" "Herdr TUI created specialist tabs"
+assert_contains "$MOCK_STATE/herdr_tui.log" "TUI_LAUNCH" "Herdr TUI launched exec herdr"
+assert_file_exists "$TMP_PROJ_TUI/.herdr/workspace.json" "TUI run created workspace.json"
+assert_eq "herdr-tui" "$(jq -r '.runtime' "$TMP_PROJ_TUI/.herdr/workspace.json")" "TUI run recorded runtime=herdr-tui"
+assert_eq "tui" "$(jq -r '.ui_mode' "$TMP_PROJ_TUI/.herdr/workspace.json")" "TUI run recorded ui_mode=tui"
+assert_eq "7" "$(jq -r '.panes | length' "$TMP_PROJ_TUI/.herdr/workspace.json")" "TUI run provisioned 7 tabs"
+
+tui_launch_before=$(grep -c '^TUI_LAUNCH$' "$MOCK_STATE/herdr_tui.log" || true)
+tui_inside_out=$(HOME="$TMP_HOME_HL" HERDR_PANE_ID="w1:p1" HERDR_AGY_FORCE_ATTACH=1 PATH="$TUI_PATH" "$CLI" run "$TMP_PROJ_TUI" </dev/null)
+assert_eq "0" "$?" "herdr-agy run inside HERDR_PANE_ID exits 0 without nested TUI launch"
+tui_launch_after=$(grep -c '^TUI_LAUNCH$' "$MOCK_STATE/herdr_tui.log" || true)
+assert_eq "$tui_launch_before" "$tui_launch_after" "inside-TUI run did not launch nested herdr"
+
+HOME="$TMP_HOME_HL" PATH="$TUI_PATH" "$CLI" run --project "$TMP_PROJ_TUI_PIPE" --task tui-01 --goal "TUI Shift-Left test" --auto-approve >/dev/null
+assert_eq "0" "$?" "full Shift-Left pipeline succeeds over Herdr TUI runtime"
+for art in 01-facts.md 02-design.md 03-design-verify.md 04-coding-summary.md 04-review-arch.md 04-review-bugs.md; do
+  assert_file_exists "$TMP_PROJ_TUI_PIPE/.herdr/runs/tui-01/artifacts/$art" "TUI pipeline generated $art"
+done
+
+tui_logs_out=$(HOME="$TMP_HOME_HL" PATH="$TUI_PATH" "$CLI" logs research --project "$TMP_PROJ_TUI_PIPE" --lines 20)
+assert_eq "0" "$?" "TUI logs command succeeds via herdr pane read"
+printf '%s\n' "$tui_logs_out" > "$TMP_DIR/tui_logs_out.txt"
+assert_contains "$TMP_DIR/tui_logs_out.txt" "[research] > write_file" "TUI logs shows stream_view output"
+
+HOME="$TMP_HOME_HL" PATH="$TUI_PATH" "$CLI" down --project "$TMP_PROJ_TUI_PIPE" >/dev/null
+assert_contains "$MOCK_STATE/herdr_tui.log" "workspace close w1" "down closed Herdr TUI workspace"
 
 printf '\nSummary: %s passed, %s failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
