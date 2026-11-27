@@ -19,6 +19,13 @@ resolve_repo_root() {
 
 REPO_ROOT=$(resolve_repo_root "$0")
 
+if [ -d "${HOME}/.local/bin" ]; then
+  case ":${PATH}:" in
+    *":${HOME}/.local/bin:"*) ;;
+    *) PATH="${PATH}:${HOME}/.local/bin"; export PATH ;;
+  esac
+fi
+
 # shellcheck source=../lib/common.sh
 . "$REPO_ROOT/lib/common.sh"
 # shellcheck source=../lib/herdr_adapter.sh
@@ -100,6 +107,9 @@ cmd_doctor() {
   for cmd in bash jq python3 git agy hc; do
     if command -v "$cmd" >/dev/null 2>&1; then
       printf '[OK]   %-10s %s\n' "$cmd" "$(command -v "$cmd")"
+    elif [ "$cmd" = "hc" ]; then
+      printf '[MISS] %-10s not found in PATH (install: curl -fsSL https://releases.herdr.dev/core/install.sh | sh)\n' "$cmd"
+      missing=$((missing + 1))
     else
       printf '[MISS] %-10s not found in PATH\n' "$cmd"
       missing=$((missing + 1))

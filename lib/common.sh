@@ -20,7 +20,12 @@ die() {
 
 require_cmd() {
   local cmd="$1"
-  command -v "$cmd" >/dev/null 2>&1 || die "Required command not found: $cmd"
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    if [ "$cmd" = "hc" ]; then
+      die "Required command not found: hc (install herdr-core: curl -fsSL https://releases.herdr.dev/core/install.sh | sh)"
+    fi
+    die "Required command not found: $cmd"
+  fi
 }
 
 abspath_dir() {

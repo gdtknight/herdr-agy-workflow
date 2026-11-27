@@ -6,7 +6,7 @@
 
 ## 핵심 설계 원칙
 
-- **GUI 없는 순수 터미널 지원 (`--headless` 자동 감지)**: `herdr-app` 미설치 환경이나 SSH 세션에서 `hc`(`brew install herdr`)만으로 7개 백그라운드 터미널 프로비저닝 및 파이프라인 동일 실행.
+- **GUI 없는 순수 터미널 지원 (`--headless` 자동 감지)**: `herdr-app` 미설치 환경이나 SSH 세션에서 `hc`(`herdr-core`)만으로 7개 백그라운드 터미널 프로비저닝 및 파이프라인 동일 실행.
 - **단일 명령 자동화(`herdr-agy run`)**: `research → design ↔ design-verify(자동 재설계 최대 3회) → [Human Gate 1] → coding ↔ 병렬(review-arch, review-bugs)(자동 수정 최대 3회)` 전체 파이프라인 무인 구동.
 - **실시간 스트리밍 가시화**: 워커별 `agy --output-format stream-json` 출력을 [stream_view.py](./lib/stream_view.py)로 실시간 렌더링 (`logs/<role>.jsonl` 원본 보존, 터미널에서 `herdr-agy logs` / `attach`로 즉시 열람).
 - **권한 프롬프트 없는 격리 실행**: 워커 배치 실행 시 `--sandbox --dangerously-skip-permissions` + `GIT_CONFIG_GLOBAL=/dev/null` 적용으로 멈춤 방지 및 작업공간 격리 유지.
@@ -50,19 +50,19 @@ flowchart TD
 
 ## 신규 터미널 환경 설치 (GUI 불필요)
 
-- 필수 도구: `bash` (3.2+), `jq`, `python3`, `git`, `agy`, `hc` (`install.sh` 실행 시 자동 설치)
+- 필수 도구: `bash` (3.2+), `jq`, `python3`, `git`, `agy`, `hc` (`herdr-core` — `install.sh` 실행 시 `https://releases.herdr.dev/core/install.sh`로 자동 설치; 레거시 `herdr` CLI와 별개)
 - 선택 도구: `herdr-app` (데스크톱 GUI 사용 시 `brew install --cask herdr-app`)
 
 ### 원격 1줄 설치 (`curl | bash`)
 
 ```bash
-# 기본 원격 설치 (herdr 자동 설치 + ~/.herdr-agy-workflow 클론 + CLI·스킬·템플릿 연결)
+# 기본 원격 설치 (herdr-core (hc) 자동 설치 + ~/.herdr-agy-workflow 클론 + CLI·스킬·템플릿 연결)
 curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash
 
 # 사전 드라이런 (디스크 변경 없음)
 curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash -s -- --dry-run
 
-# herdr 자동 설치 제외
+# herdr-core (hc) 자동 설치 제외
 curl -fsSL https://raw.githubusercontent.com/gdtknight/herdr-agy-workflow/main/install.sh | bash -s -- --skip-herdr
 ```
 

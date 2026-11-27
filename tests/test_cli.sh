@@ -462,34 +462,36 @@ assert_contains "$MOCK_STATE/herdr_app.log" "space.close --id sp_11" "down on ow
 assert_file_exists "$TMP_INSTALL_TPL/design.md" "template installed (design.md)"
 
 printf '=== 10. Zero-GUI Headless Mode (hc-only, no herdr-app in PATH) ===\n'
+TMP_HOME_HL="$TMP_DIR/home_hl"
+mkdir -p "$TMP_HOME_HL"
 ln -sf "$MOCK_BIN/hc" "$MOCK_BIN_HL/hc"
 ln -sf "$MOCK_BIN/agy" "$MOCK_BIN_HL/agy"
 ln -sf "$(command -v git)" "$MOCK_BIN_HL/git"
 HL_PATH="$MOCK_BIN_HL:/usr/bin:/bin"
 
-hl_doc=$(PATH="$HL_PATH" "$CLI" doctor --profile shift-left --check-models)
+hl_doc=$(HOME="$TMP_HOME_HL" PATH="$HL_PATH" "$CLI" doctor --profile shift-left --check-models)
 assert_eq "0" "$?" "headless doctor --check-models exits 0 without herdr-app"
 printf '%s\n' "$hl_doc" > "$TMP_DIR/hl_doc.txt"
 assert_contains "$TMP_DIR/hl_doc.txt" "[OPT]  herdr-app" "headless doctor marks herdr-app optional"
 
-PATH="$HL_PATH" "$CLI" up --project "$TMP_PROJ_HL" >/dev/null
+HOME="$TMP_HOME_HL" PATH="$HL_PATH" "$CLI" up --project "$TMP_PROJ_HL" >/dev/null
 hl_ws="$TMP_PROJ_HL/.herdr/workspace.json"
 assert_file_exists "$hl_ws" "headless up created workspace.json"
 assert_eq "headless" "$(jq -r '.ui_mode' "$hl_ws")" "headless up auto-selected ui_mode=headless"
 assert_eq "7" "$(jq -r '.panes | length' "$hl_ws")" "headless up spawned 7 hc terminals"
 
-PATH="$HL_PATH" "$CLI" run --project "$TMP_PROJ_HL" --task hl-01 --goal "Headless pipeline test" --auto-approve >/dev/null
+HOME="$TMP_HOME_HL" PATH="$HL_PATH" "$CLI" run --project "$TMP_PROJ_HL" --task hl-01 --goal "Headless pipeline test" --auto-approve >/dev/null
 assert_eq "0" "$?" "headless pipeline run exits 0"
 for art in 01-facts.md 02-design.md 03-design-verify.md 04-coding-summary.md 04-review-arch.md 04-review-bugs.md; do
   assert_file_exists "$TMP_PROJ_HL/.herdr/runs/hl-01/artifacts/$art" "headless pipeline generated $art"
 done
 
-hl_logs=$(PATH="$HL_PATH" "$CLI" logs research --project "$TMP_PROJ_HL" --lines 20)
+hl_logs=$(HOME="$TMP_HOME_HL" PATH="$HL_PATH" "$CLI" logs research --project "$TMP_PROJ_HL" --lines 20)
 assert_eq "0" "$?" "headless logs command succeeds"
 printf '%s\n' "$hl_logs" > "$TMP_DIR/hl_logs.txt"
 assert_contains "$TMP_DIR/hl_logs.txt" "[research] > write_file" "headless logs shows live stream_view output"
 
-PATH="$HL_PATH" "$CLI" down --project "$TMP_PROJ_HL" >/dev/null
+HOME="$TMP_HOME_HL" PATH="$HL_PATH" "$CLI" down --project "$TMP_PROJ_HL" >/dev/null
 assert_contains "$MOCK_STATE/hc.log" "kill " "headless down invoked hc kill"
 assert_contains "$MOCK_STATE/hc.log" "rm " "headless down invoked hc rm"
 if [ ! -f "$hl_ws" ] && [ -d "$TMP_PROJ_HL/.herdr/runs/hl-01" ]; then
@@ -500,13 +502,16 @@ else
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
-printf '=== 11. install.sh Dry-Run & Isolated HOME Test ===\n'
+printf '=== 11. install.sh Dry-Run, PATH Fallback & Isolated HOME Test ===\n'
 TMP_HOME_DRY="$TMP_DIR/home_dry"
 TMP_HOME_LIVE="$TMP_DIR/home_live"
 mkdir -p "$TMP_HOME_DRY" "$TMP_HOME_LIVE"
 
-HOME="$TMP_HOME_DRY" /bin/bash "$REPO_ROOT/install.sh" --dry-run >/dev/null
-assert_eq "0" "$?" "install.sh --dry-run exits 0"
+HOME="$TMP_HOME_DRY" PATH="/usr/bin:/bin" /bin/bash "$REPO_ROOT/install.sh" --dry-run > "$TMP_DIR/install_dry_nohc.txt"
+assert_eq "0" "$?" "install.sh --dry-run exits 0 when hc is missing"
+assert_contains "$TMP_DIR/install_dry_nohc.txt" "https://releases.herdr.dev/core/install.sh" "install.sh --dry-run uses releases.herdr.dev/core/install.sh"
+assert_not_contains "$TMP_DIR/install_dry_nohc.txt" "brew install herdr" "install.sh --dry-run does not reference legacy brew install herdr"
+assert_not_contains "$TMP_DIR/install_dry_nohc.txt" "https://herdr.dev/install.sh" "install.sh --dry-run does not reference legacy herdr.dev/install.sh"
 if [ -z "$(ls -A "$TMP_HOME_DRY")" ]; then
   printf '[PASS] install.sh --dry-run made zero disk changes\n'
   PASS_COUNT=$((PASS_COUNT + 1))
@@ -515,11 +520,30 @@ else
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
+HOME="$TMP_HOME_DRY" PATH="/usr/bin:/bin" "$CLI" doctor --warn-only > "$TMP_DIR/doc_nohc.txt" || true
+assert_contains "$TMP_DIR/doc_nohc.txt" "https://releases.herdr.dev/core/install.sh" "doctor prints releases.herdr.dev/core/install.sh hint when hc is missing"
+
+if HOME="$TMP_HOME_DRY" PATH="/usr/bin:/bin" "$CLI" up --project "$TMP_PROJ_HL" > "$TMP_DIR/up_nohc.txt" 2>&1; then
+  printf '[FAIL] up should fail when hc is missing\n' >&2
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+else
+  printf '[PASS] up failed as expected when hc is missing\n'
+  PASS_COUNT=$((PASS_COUNT + 1))
+fi
+assert_contains "$TMP_DIR/up_nohc.txt" "https://releases.herdr.dev/core/install.sh" "require_cmd hc prints releases.herdr.dev/core/install.sh install hint"
+
 HOME="$TMP_HOME_LIVE" /bin/bash "$REPO_ROOT/install.sh" --skip-herdr --skip-doctor >/dev/null
 assert_eq "0" "$?" "install.sh --skip-herdr --skip-doctor exits 0 in isolated HOME"
 assert_file_exists "$TMP_HOME_LIVE/.local/bin/herdr-agy" "install.sh linked ~/.local/bin/herdr-agy"
 assert_file_exists "$TMP_HOME_LIVE/.gemini/config/skills/herdr-agy-workflow/SKILL.md" "install.sh linked Antigravity SKILL.md"
 assert_file_exists "$TMP_HOME_LIVE/.config/herdr-core/templates/design.md" "install.sh installed hc templates"
+
+ln -sf "$MOCK_BIN/hc" "$TMP_HOME_LIVE/.local/bin/hc"
+ln -sf "$MOCK_BIN/agy" "$TMP_HOME_LIVE/.local/bin/agy"
+fallback_doc=$(HOME="$TMP_HOME_LIVE" PATH="/usr/bin:/bin" "$TMP_HOME_LIVE/.local/bin/herdr-agy" doctor --profile shift-left)
+assert_eq "0" "$?" "herdr-agy finds hc and agy in ~/.local/bin even when omitted from PATH"
+printf '%s\n' "$fallback_doc" > "$TMP_DIR/fallback_doc.txt"
+assert_contains "$TMP_DIR/fallback_doc.txt" "[OK]   hc         $TMP_HOME_LIVE/.local/bin/hc" "PATH fallback resolved ~/.local/bin/hc"
 
 printf '\nSummary: %s passed, %s failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
