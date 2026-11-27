@@ -62,15 +62,17 @@ TMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 MOCK_BIN="$TMP_DIR/mock_bin"
+MOCK_BIN_HL="$TMP_DIR/mock_bin_headless"
 MOCK_STATE="$TMP_DIR/mock_state"
 TMP_PROJ="$TMP_DIR/proj_batch"
 TMP_PROJ_BIND="$TMP_DIR/proj_bind"
 TMP_PROJ_INT="$TMP_DIR/proj_interactive"
 TMP_PROJ_PIPE="$TMP_DIR/proj_pipeline"
 TMP_PROJ_RETRY="$TMP_DIR/proj_retry"
+TMP_PROJ_HL="$TMP_DIR/proj_headless"
 TMP_INSTALL_BIN="$TMP_DIR/bin_out"
 TMP_INSTALL_TPL="$TMP_DIR/tpl_out"
-mkdir -p "$MOCK_BIN" "$MOCK_STATE" "$TMP_PROJ" "$TMP_PROJ_BIND" "$TMP_PROJ_INT" "$TMP_PROJ_PIPE" "$TMP_PROJ_RETRY" "$TMP_INSTALL_BIN" "$TMP_INSTALL_TPL"
+mkdir -p "$MOCK_BIN" "$MOCK_BIN_HL" "$MOCK_STATE" "$TMP_PROJ" "$TMP_PROJ_BIND" "$TMP_PROJ_INT" "$TMP_PROJ_PIPE" "$TMP_PROJ_RETRY" "$TMP_PROJ_HL" "$TMP_INSTALL_BIN" "$TMP_INSTALL_TPL"
 export MOCK_STATE
 export HERDR_AGY_NO_NOTIFY=1
 
@@ -278,6 +280,30 @@ case "$sub" in
   server)
     printf 'core mock-host running, pid 1234, up 10s\n'
     ;;
+  run)
+    seq=$(cat "$STATE_DIR/seq")
+    seq=$((seq + 1))
+    printf '%s\n' "$seq" > "$STATE_DIR/seq"
+    printf '{"address":"t%s","state":"live"}\n' "$seq"
+    ;;
+  kill|rm|attach)
+    printf '{"ok":true}\n'
+    ;;
+  read)
+    term="${1:-}"
+    shift || true
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --lines) shift 2 ;;
+        *) term="$1"; shift ;;
+      esac
+    done
+    if [ -f "$STATE_DIR/term_${term}.out" ]; then
+      cat "$STATE_DIR/term_${term}.out"
+    else
+      printf 'mock screen for %s\n' "$term"
+    fi
+    ;;
   send)
     term="${1:-}"
     text="${2:-}"
@@ -434,6 +460,45 @@ assert_contains "$MOCK_STATE/herdr_app.log" "space.close --id sp_11" "down on ow
 "$CLI" install-skill --target "$TMP_PROJ" >/dev/null
 "$CLI" install-templates --profile full-8 --dir "$TMP_INSTALL_TPL" >/dev/null
 assert_file_exists "$TMP_INSTALL_TPL/design.md" "template installed (design.md)"
+
+printf '=== 10. Zero-GUI Headless Mode (hc-only, no herdr-app in PATH) ===\n'
+ln -sf "$MOCK_BIN/hc" "$MOCK_BIN_HL/hc"
+ln -sf "$MOCK_BIN/agy" "$MOCK_BIN_HL/agy"
+ln -sf "$(command -v git)" "$MOCK_BIN_HL/git"
+HL_PATH="$MOCK_BIN_HL:/usr/bin:/bin"
+
+hl_doc=$(PATH="$HL_PATH" "$CLI" doctor --profile shift-left --check-models)
+assert_eq "0" "$?" "headless doctor --check-models exits 0 without herdr-app"
+printf '%s\n' "$hl_doc" > "$TMP_DIR/hl_doc.txt"
+assert_contains "$TMP_DIR/hl_doc.txt" "[OPT]  herdr-app" "headless doctor marks herdr-app optional"
+
+PATH="$HL_PATH" "$CLI" up --project "$TMP_PROJ_HL" >/dev/null
+hl_ws="$TMP_PROJ_HL/.herdr/workspace.json"
+assert_file_exists "$hl_ws" "headless up created workspace.json"
+assert_eq "headless" "$(jq -r '.ui_mode' "$hl_ws")" "headless up auto-selected ui_mode=headless"
+assert_eq "7" "$(jq -r '.panes | length' "$hl_ws")" "headless up spawned 7 hc terminals"
+
+PATH="$HL_PATH" "$CLI" run --project "$TMP_PROJ_HL" --task hl-01 --goal "Headless pipeline test" --auto-approve >/dev/null
+assert_eq "0" "$?" "headless pipeline run exits 0"
+for art in 01-facts.md 02-design.md 03-design-verify.md 04-coding-summary.md 04-review-arch.md 04-review-bugs.md; do
+  assert_file_exists "$TMP_PROJ_HL/.herdr/runs/hl-01/artifacts/$art" "headless pipeline generated $art"
+done
+
+hl_logs=$(PATH="$HL_PATH" "$CLI" logs research --project "$TMP_PROJ_HL" --lines 20)
+assert_eq "0" "$?" "headless logs command succeeds"
+printf '%s\n' "$hl_logs" > "$TMP_DIR/hl_logs.txt"
+assert_contains "$TMP_DIR/hl_logs.txt" "[research] > write_file" "headless logs shows live stream_view output"
+
+PATH="$HL_PATH" "$CLI" down --project "$TMP_PROJ_HL" >/dev/null
+assert_contains "$MOCK_STATE/hc.log" "kill " "headless down invoked hc kill"
+assert_contains "$MOCK_STATE/hc.log" "rm " "headless down invoked hc rm"
+if [ ! -f "$hl_ws" ] && [ -d "$TMP_PROJ_HL/.herdr/runs/hl-01" ]; then
+  printf '[PASS] headless down removed workspace.json and preserved run history\n'
+  PASS_COUNT=$((PASS_COUNT + 1))
+else
+  printf '[FAIL] headless down cleanup mismatch\n' >&2
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
 
 printf '\nSummary: %s passed, %s failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

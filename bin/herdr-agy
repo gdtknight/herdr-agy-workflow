@@ -31,14 +31,16 @@ usage() {
 Usage: herdr-agy <command> [options]
 
 Commands:
-  doctor             Verify dependencies (jq, git, agy, hc, herdr-app) and models
-  up                 Create Herdr Space + role tabs
+  doctor             Verify dependencies (jq, python3, git, agy, hc, optional herdr-app)
+  up                 Create Herdr workspace (auto headless hc-only or herdr-app GUI)
   bind               Bind an existing Herdr Space and its tabs to a project
   run                Execute automated Shift-Left pipeline end-to-end
   dispatch           Render role prompt and send task to a specialist terminal
   wait               Wait in parallel for one or more specialist terminals
   status             Show active workspace terminals and task run artifacts
-  down               Close owned Herdr Space (or unbind) and clear workspace.json
+  attach             Attach current terminal to a live role terminal (ctrl+\ detaches)
+  logs               Print recent screen/scrollback output from a role terminal
+  down               Close owned Space or kill headless terminals and clear workspace.json
   install-bin        Symlink herdr-agy into ~/.local/bin
   install-skill      Install herdr-agy-workflow skill for Antigravity
   install-templates  Install hc role templates into ~/.config/herdr-core/templates
@@ -95,7 +97,7 @@ cmd_doctor() {
 
   local missing="0"
   local cmd
-  for cmd in bash jq git agy hc herdr-app; do
+  for cmd in bash jq python3 git agy hc; do
     if command -v "$cmd" >/dev/null 2>&1; then
       printf '[OK]   %-10s %s\n' "$cmd" "$(command -v "$cmd")"
     else
@@ -104,12 +106,18 @@ cmd_doctor() {
     fi
   done
 
+  if command -v herdr-app >/dev/null 2>&1; then
+    printf '[OK]   %-10s %s\n' "herdr-app" "$(command -v herdr-app)"
+  else
+    printf '[OPT]  %-10s not found (headless hc-only mode available)\n' "herdr-app"
+  fi
+
   if command -v hc >/dev/null 2>&1; then
     local srv_status=""
     if srv_status=$(hc server status 2>&1); then
       printf '[OK]   %-10s %s\n' "hc-core" "$srv_status"
     else
-      printf '[WARN] %-10s %s\n' "hc-core" "$srv_status"
+      printf '[WARN] %-10s not running (start with: hc server start)\n' "hc-core"
     fi
   fi
 
@@ -145,6 +153,7 @@ cmd_up() {
   local worker_mode=""
   local label=""
   local boot_main="0"
+  local ui_mode=""
 
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -153,9 +162,11 @@ cmd_up() {
       --worker-mode) worker_mode="$2"; shift 2 ;;
       --label) label="$2"; shift 2 ;;
       --boot-main) boot_main="1"; shift ;;
+      --headless) ui_mode="headless"; shift ;;
+      --gui) ui_mode="gui"; shift ;;
       --dry-run) DRY_RUN="1"; shift ;;
       -h|--help)
-        printf 'Usage: herdr-agy up [--project <dir>] [--profile <name>] [--worker-mode batch|interactive] [--label <name>] [--boot-main] [--dry-run]\n'
+        printf 'Usage: herdr-agy up [--project <dir>] [--profile <name>] [--worker-mode batch|interactive] [--label <name>] [--headless|--gui] [--boot-main] [--dry-run]\n'
         return 0
         ;;
       *) die "Unknown option for up: $1" ;;
@@ -165,8 +176,20 @@ cmd_up() {
   require_cmd jq
   if [ "$DRY_RUN" != "1" ]; then
     require_cmd hc
-    require_cmd herdr-app
     require_cmd agy
+  fi
+
+  if [ -z "$ui_mode" ]; then
+    if herdr_app_available; then
+      ui_mode="gui"
+    else
+      ui_mode="headless"
+      log_info "herdr-app unavailable; using headless hc-only mode"
+    fi
+  fi
+
+  if [ "$ui_mode" = "gui" ] && [ "$DRY_RUN" != "1" ]; then
+    require_cmd herdr-app
   fi
 
   local project_dir
@@ -191,35 +214,66 @@ cmd_up() {
     die "Active workspace already exists at $ws_file. Run 'herdr-agy down --project $project_dir' first."
   fi
 
-  local sp_info sp_id main_term main_pane
-  sp_info=$(herdr_create_space "$project_dir" "$label" "main")
-  sp_id=$(printf '%s' "$sp_info" | cut -f1)
-  main_term=$(printf '%s' "$sp_info" | cut -f2)
-  main_pane=$(printf '%s' "$sp_info" | cut -f3)
-
-  local panes_json
-  panes_json=$(jq -n \
-    --arg tid "$main_term" \
-    --arg pid "$main_pane" \
-    --arg model "$(role_model main)" \
-    '{ main: { terminal_id: $tid, pane_id: $pid, model: $model } }')
-
-  local r tab_info new_term new_pane model
-  for r in $ROLES; do
-    if [ "$r" = "main" ]; then
-      continue
+  local sp_id main_term panes_json r model
+  if [ "$ui_mode" = "headless" ]; then
+    if [ "$DRY_RUN" != "1" ]; then
+      if ! hc server status >/dev/null 2>&1; then
+        log_info "Starting herdr-core daemon..."
+        hc server start >/dev/null || die "Failed to start herdr-core daemon"
+      fi
     fi
-    tab_info=$(herdr_create_tab "$sp_id" "$project_dir" "$r")
-    new_term=$(printf '%s' "$tab_info" | cut -f1)
-    new_pane=$(printf '%s' "$tab_info" | cut -f2)
-    model=$(role_model "$r")
-    panes_json=$(printf '%s\n' "$panes_json" | jq \
-      --arg role "$r" \
-      --arg tid "$new_term" \
-      --arg pid "$new_pane" \
-      --arg model "$model" \
-      '. + { ($role): { terminal_id: $tid, pane_id: $pid, model: $model } }')
-  done
+
+    local prefix
+    prefix=$(hc_sanitize_name "$label" 16)
+    sp_id="hc-$prefix"
+    panes_json="{}"
+    main_term=""
+
+    for r in $ROLES; do
+      local t_name tid
+      t_name=$(hc_sanitize_name "${prefix}-${r}" 32)
+      tid=$(hc_spawn_shell "$project_dir" "$t_name" "$label" "$r")
+      if [ "$r" = "main" ]; then
+        main_term="$tid"
+      fi
+      model=$(role_model "$r")
+      panes_json=$(printf '%s\n' "$panes_json" | jq \
+        --arg role "$r" \
+        --arg tid "$tid" \
+        --arg tname "$t_name" \
+        --arg model "$model" \
+        '. + { ($role): { terminal_id: $tid, pane_id: "", term_name: $tname, model: $model } }')
+    done
+  else
+    local sp_info main_pane
+    sp_info=$(herdr_create_space "$project_dir" "$label" "main")
+    sp_id=$(printf '%s' "$sp_info" | cut -f1)
+    main_term=$(printf '%s' "$sp_info" | cut -f2)
+    main_pane=$(printf '%s' "$sp_info" | cut -f3)
+
+    panes_json=$(jq -n \
+      --arg tid "$main_term" \
+      --arg pid "$main_pane" \
+      --arg model "$(role_model main)" \
+      '{ main: { terminal_id: $tid, pane_id: $pid, model: $model } }')
+
+    local tab_info new_term new_pane
+    for r in $ROLES; do
+      if [ "$r" = "main" ]; then
+        continue
+      fi
+      tab_info=$(herdr_create_tab "$sp_id" "$project_dir" "$r")
+      new_term=$(printf '%s' "$tab_info" | cut -f1)
+      new_pane=$(printf '%s' "$tab_info" | cut -f2)
+      model=$(role_model "$r")
+      panes_json=$(printf '%s\n' "$panes_json" | jq \
+        --arg role "$r" \
+        --arg tid "$new_term" \
+        --arg pid "$new_pane" \
+        --arg model "$model" \
+        '. + { ($role): { terminal_id: $tid, pane_id: $pid, model: $model } }')
+    done
+  fi
 
   if [ "$boot_main" = "1" ]; then
     local main_model orch_tpl orch_boot
@@ -227,7 +281,7 @@ cmd_up() {
     orch_tpl=$(role_prompt_template "$REPO_ROOT" "main")
     orch_boot="Load $orch_tpl and use the herdr-agy-workflow skill. Project root: $project_dir. Profile: $PROFILE_NAME. Wait for the user's task instruction."
     hc_send_command "$main_term" "cd '$project_dir' && agy --model '$main_model' --mode '$AGY_MAIN_MODE' -i \"$orch_boot\""
-  else
+  elif [ "$ui_mode" = "gui" ]; then
     hc_send_command "$main_term" "cd '$project_dir' && printf '\\n[herdr-agy] Workspace ready (profile=%s). Run automated pipeline with:\\n  herdr-agy run --project %s --task <task-id> --goal \"<goal>\"\\n\\n' '$PROFILE_NAME' '$project_dir'"
   fi
 
@@ -245,7 +299,7 @@ cmd_up() {
   fi
 
   if [ "$DRY_RUN" = "1" ]; then
-    log_info "[dry-run] Would write $ws_file with profile=$PROFILE_NAME worker_mode=$worker_mode"
+    log_info "[dry-run] Would write $ws_file with ui_mode=$ui_mode profile=$PROFILE_NAME worker_mode=$worker_mode"
     printf '%s\n' "$panes_json" | jq .
     return 0
   fi
@@ -254,6 +308,7 @@ cmd_up() {
   jq -n \
     --arg version "2" \
     --arg runtime "herdr-core" \
+    --arg ui_mode "$ui_mode" \
     --argjson owned true \
     --arg profile "$PROFILE_NAME" \
     --arg worker_mode "$worker_mode" \
@@ -265,6 +320,7 @@ cmd_up() {
     '{
       version: ($version | tonumber),
       runtime: $runtime,
+      ui_mode: $ui_mode,
       owned: $owned,
       profile: $profile,
       worker_mode: $worker_mode,
@@ -275,15 +331,19 @@ cmd_up() {
       panes: $panes
     }' > "$ws_file"
 
-  printf 'Workspace ready: %s (%s, profile=%s, worker_mode=%s)\n' "$sp_id" "$label" "$PROFILE_NAME" "$worker_mode"
-  printf '%-15s %-10s %-36s %s\n' "ROLE" "TERMINAL" "PANE_ID" "MODEL"
+  printf 'Workspace ready: %s (%s, ui_mode=%s, profile=%s, worker_mode=%s)\n' "$sp_id" "$label" "$ui_mode" "$PROFILE_NAME" "$worker_mode"
+  printf '%-15s %-10s %-24s %s\n' "ROLE" "TERMINAL" "PANE_OR_NAME" "MODEL"
   for r in $ROLES; do
-    local t_id p_id p_mod
+    local t_id p_or_n p_mod
     t_id=$(jq -r --arg role "$r" '.panes[$role].terminal_id' "$ws_file")
-    p_id=$(jq -r --arg role "$r" '.panes[$role].pane_id' "$ws_file")
+    p_or_n=$(jq -r --arg role "$r" 'if (.panes[$role].pane_id // "") != "" then .panes[$role].pane_id else (.panes[$role].term_name // "-") end' "$ws_file")
     p_mod=$(jq -r --arg role "$r" '.panes[$role].model' "$ws_file")
-    printf '%-15s %-10s %-36s %s\n' "$r" "$t_id" "$p_id" "$p_mod"
+    printf '%-15s %-10s %-24s %s\n' "$r" "$t_id" "$p_or_n" "$p_mod"
   done
+  if [ "$ui_mode" = "headless" ]; then
+    printf '\nRun pipeline:\n  herdr-agy run --project %s --task <task-id> --goal "<goal>"\n' "$project_dir"
+    printf 'Inspect worker live: herdr-agy attach <role> --project %s  |  herdr-agy logs <role> --project %s\n' "$project_dir" "$project_dir"
+  fi
 }
 
 cmd_bind() {
@@ -696,17 +756,18 @@ cmd_status() {
   ws_file=$(workspace_file_for "$project_dir")
 
   if [ -f "$ws_file" ]; then
-    local sp_id sp_name owned profile worker_mode
+    local sp_id sp_name ui_mode owned profile worker_mode
     sp_id=$(jq -r '.space_id' "$ws_file")
     sp_name=$(jq -r '.space_name // ""' "$ws_file")
+    ui_mode=$(jq -r '.ui_mode // "gui"' "$ws_file")
     owned=$(jq -r 'if .owned == null then true else .owned end' "$ws_file")
     profile=$(jq -r '.profile' "$ws_file")
     worker_mode=$(jq -r '.worker_mode' "$ws_file")
-    printf 'Space: %s (%s, owned=%s, profile=%s, worker_mode=%s)\n' "$sp_id" "$sp_name" "$owned" "$profile" "$worker_mode"
-    printf '%-15s %-10s %-36s %s\n' "ROLE" "TERMINAL" "PANE_ID" "MODEL"
-    jq -r '.panes | to_entries[] | [.key, .value.terminal_id, .value.pane_id, .value.model] | @tsv' "$ws_file" | \
-      while IFS=$'\t' read -r r tid pid mod; do
-        printf '%-15s %-10s %-36s %s\n' "$r" "$tid" "$pid" "$mod"
+    printf 'Space: %s (%s, ui_mode=%s, owned=%s, profile=%s, worker_mode=%s)\n' "$sp_id" "$sp_name" "$ui_mode" "$owned" "$profile" "$worker_mode"
+    printf '%-15s %-10s %-24s %s\n' "ROLE" "TERMINAL" "PANE_OR_NAME" "MODEL"
+    jq -r '.panes | to_entries[] | [.key, .value.terminal_id, (if (.value.pane_id // "") != "" then .value.pane_id else (.value.term_name // "-") end), .value.model] | @tsv' "$ws_file" | \
+      while IFS=$'\t' read -r r tid p_or_n mod; do
+        printf '%-15s %-10s %-24s %s\n' "$r" "$tid" "$p_or_n" "$mod"
       done
   else
     printf 'No active workspace in %s\n' "$project_dir"
@@ -734,6 +795,86 @@ cmd_status() {
   fi
 }
 
+cmd_attach() {
+  local role=""
+  local project="."
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --project) project="$2"; shift 2 ;;
+      --role) role="$2"; shift 2 ;;
+      --dry-run) DRY_RUN="1"; shift ;;
+      -h|--help)
+        printf 'Usage: herdr-agy attach <role> [--project <dir>]\n'
+        return 0
+        ;;
+      -*) die "Unknown option for attach: $1" ;;
+      *)
+        if [ -z "$role" ]; then
+          role="$1"
+          shift
+        else
+          die "Unexpected argument for attach: $1"
+        fi
+        ;;
+    esac
+  done
+
+  require_cmd jq
+  [ -n "$role" ] || die "Role is required (e.g. herdr-agy attach research)"
+  local project_dir
+  project_dir=$(abspath_dir "$project")
+  local ws_file
+  ws_file=$(workspace_file_for "$project_dir")
+  [ -f "$ws_file" ] || die "No active workspace at $ws_file."
+
+  local tid
+  tid=$(jq -r --arg role "$role" '.panes[$role].terminal_id // empty' "$ws_file")
+  [ -n "$tid" ] || die "Role '$role' not found in active workspace"
+  hc_attach_terminal "$tid"
+}
+
+cmd_logs() {
+  local role=""
+  local project="."
+  local lines="80"
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --project) project="$2"; shift 2 ;;
+      --role) role="$2"; shift 2 ;;
+      --lines) lines="$2"; shift 2 ;;
+      --dry-run) DRY_RUN="1"; shift ;;
+      -h|--help)
+        printf 'Usage: herdr-agy logs <role> [--project <dir>] [--lines <N>]\n'
+        return 0
+        ;;
+      -*) die "Unknown option for logs: $1" ;;
+      *)
+        if [ -z "$role" ]; then
+          role="$1"
+          shift
+        else
+          die "Unexpected argument for logs: $1"
+        fi
+        ;;
+    esac
+  done
+
+  require_cmd jq
+  [ -n "$role" ] || die "Role is required (e.g. herdr-agy logs research)"
+  local project_dir
+  project_dir=$(abspath_dir "$project")
+  local ws_file
+  ws_file=$(workspace_file_for "$project_dir")
+  [ -f "$ws_file" ] || die "No active workspace at $ws_file."
+
+  local tid
+  tid=$(jq -r --arg role "$role" '.panes[$role].terminal_id // empty' "$ws_file")
+  [ -n "$tid" ] || die "Role '$role' not found in active workspace"
+  hc_read_terminal "$tid" "$lines"
+}
+
 cmd_down() {
   local project="."
   local close_space="0"
@@ -758,17 +899,29 @@ cmd_down() {
   ws_file=$(workspace_file_for "$project_dir")
   [ -f "$ws_file" ] || die "No active workspace at $ws_file"
 
-  local sp_id owned
+  local sp_id ui_mode owned
   sp_id=$(jq -r '.space_id' "$ws_file")
+  ui_mode=$(jq -r '.ui_mode // "gui"' "$ws_file")
   owned=$(jq -r 'if .owned == null then true else .owned end' "$ws_file")
 
-  if [ "$owned" = "true" ] || [ "$close_space" = "1" ]; then
-    herdr_close_space "$sp_id"
+  if [ "$ui_mode" = "headless" ]; then
+    if [ "$owned" = "true" ] || [ "$close_space" = "1" ]; then
+      local tid
+      for tid in $(jq -r '.panes[].terminal_id' "$ws_file"); do
+        hc_kill_and_rm "$tid"
+      done
+    fi
+  else
+    if [ "$owned" = "true" ] || [ "$close_space" = "1" ]; then
+      herdr_close_space "$sp_id"
+    fi
   fi
 
   if [ "$DRY_RUN" != "1" ]; then
     rm -f "$ws_file"
-    if [ "$owned" = "true" ] || [ "$close_space" = "1" ]; then
+    if [ "$ui_mode" = "headless" ]; then
+      printf 'Stopped headless workspace %s (run history kept in %s/.herdr/runs)\n' "$sp_id" "$project_dir"
+    elif [ "$owned" = "true" ] || [ "$close_space" = "1" ]; then
       printf 'Closed space %s (run history kept in %s/.herdr/runs)\n' "$sp_id" "$project_dir"
     else
       printf 'Unbound space %s without closing it (run history kept in %s/.herdr/runs)\n' "$sp_id" "$project_dir"
@@ -896,6 +1049,8 @@ main() {
     dispatch) cmd_dispatch "$@" ;;
     wait) cmd_wait "$@" ;;
     status) cmd_status "$@" ;;
+    attach) cmd_attach "$@" ;;
+    logs) cmd_logs "$@" ;;
     down) cmd_down "$@" ;;
     install-bin) cmd_install_bin "$@" ;;
     install-skill) cmd_install_skill "$@" ;;

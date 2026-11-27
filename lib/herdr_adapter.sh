@@ -4,6 +4,77 @@
 DRY_RUN="${DRY_RUN:-0}"
 _DRY_TERM_SEQ=1
 
+herdr_app_available() {
+  command -v herdr-app >/dev/null 2>&1 || return 1
+  herdr-app ls >/dev/null 2>&1 || return 1
+  return 0
+}
+
+hc_sanitize_name() {
+  local max_len="${2:-32}"
+  local out
+  out=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9_-]+/-/g; s/^-+//; s/-+$//' | cut -c1-"$max_len" | sed -E 's/-+$//')
+  if [ -z "$out" ]; then
+    out="ws"
+  fi
+  printf '%s' "$out"
+}
+
+hc_spawn_shell() {
+  local cwd="$1"
+  local term_name="$2"
+  local space_label="$3"
+  local role="$4"
+
+  if [ "$DRY_RUN" = "1" ]; then
+    _DRY_TERM_SEQ=$((_DRY_TERM_SEQ + 1))
+    log_info "[dry-run] hc run --bg --json --name \"$term_name\" --cwd \"$cwd\" --no-parent --outlive-parent --label \"herdr_agy_space=$space_label\" --label \"herdr_agy_role=$role\""
+    printf 'dry-t%s\n' "$_DRY_TERM_SEQ"
+    return 0
+  fi
+
+  local out tid
+  out=$(hc run --bg --json \
+    --name "$term_name" \
+    --cwd "$cwd" \
+    --no-parent \
+    --outlive-parent \
+    --label "herdr_agy_space=$space_label" \
+    --label "herdr_agy_role=$role") || die "Failed to spawn hc terminal '$term_name'"
+  tid=$(printf '%s\n' "$out" | jq -r '.address // .terminal // empty')
+  [ -n "$tid" ] || die "Unexpected JSON from hc run: $out"
+  printf '%s\n' "$tid"
+}
+
+hc_kill_and_rm() {
+  local terminal_id="$1"
+  if [ "$DRY_RUN" = "1" ]; then
+    log_info "[dry-run] hc kill \"$terminal_id\" && hc rm \"$terminal_id\""
+    return 0
+  fi
+  hc kill "$terminal_id" >/dev/null 2>&1 || true
+  hc rm "$terminal_id" >/dev/null 2>&1 || true
+}
+
+hc_attach_terminal() {
+  local terminal_id="$1"
+  if [ "$DRY_RUN" = "1" ]; then
+    log_info "[dry-run] hc attach \"$terminal_id\""
+    return 0
+  fi
+  exec hc attach "$terminal_id"
+}
+
+hc_read_terminal() {
+  local terminal_id="$1"
+  local lines="${2:-80}"
+  if [ "$DRY_RUN" = "1" ]; then
+    log_info "[dry-run] hc read --lines \"$lines\" \"$terminal_id\""
+    return 0
+  fi
+  hc read --lines "$lines" "$terminal_id" || die "Failed to read terminal $terminal_id"
+}
+
 herdr_app_ls() {
   if [ "$DRY_RUN" = "1" ]; then
     printf '{"spaces":[],"recent":[]}\n'

@@ -1,6 +1,6 @@
 # Workflow Specification
 
-`herdr-agy`의 자동화 파이프라인(`run`), `stream_view.py` 실시간 스트리밍, 파일 핸드오프 계약, 서킷 브레이커 및 장애 대응 규칙 명세.
+`herdr-agy`의 실행 모드(`headless` / `gui`), 자동화 파이프라인(`run`), `stream_view.py` 실시간 스트리밍, 파일 핸드오프 계약 및 장애 대응 규칙 명세.
 
 ---
 
@@ -10,7 +10,7 @@
 
 ```text
 <project>/.herdr/
-├── workspace.json                 # 활성 Space/Tab/Terminal(t1..tN) 매핑 및 owned 여부
+├── workspace.json                 # ui_mode(headless|gui), owned 여부, role -> terminal_id 매핑
 └── runs/
     └── <task-id>/
         ├── state.json             # 루프 카운터(design_verify, review) 및 위임 이력
@@ -31,7 +31,15 @@
 
 ---
 
-## 2. 자동화 파이프라인 (`herdr-agy run`)
+## 2. 실행 모드 (`headless` vs `gui` vs `bind`)
+
+- **`up` (`ui_mode: headless`, GUI 불필요)**: `herdr-app`이 없으면 자동 선택. `hc server status` 확인(미실행 시 `hc server start`) 후 `hc run --bg --json --name <prefix>-<role>`로 백그라운드 터미널 생성. `down` 시 `hc kill` + `hc rm` 정리.
+- **`up` (`ui_mode: gui`)**: `herdr-app` Space와 역할 탭 생성(`owned: true`). `down` 시 Space 종료.
+- **`bind` (`owned: false`)**: 기존 `herdr-app` Space에 탭 매핑. `down` 시 창을 닫지 않고 `workspace.json`만 해제 (`--close-space` 지정 시 종료).
+
+---
+
+## 3. 자동화 파이프라인 (`herdr-agy run`)
 
 1. **Stage 1 (`research`)**: `--goal` 기반으로 코드베이스 사실관계(`01-facts.md`) 조사.
 2. **Stage 2 (`design` ↔ `design-verify`)**:
@@ -46,26 +54,24 @@
 
 ---
 
-## 3. 실시간 스트리밍 및 핸드오프 계약
+## 4. 실시간 스트리밍 · 터미널 조회 · 핸드오프 계약
 
 1. **워커 실행 명령 (`batch` 모드 기본값)**:
    - `GIT_CONFIG_GLOBAL=/dev/null agy --sandbox --dangerously-skip-permissions --model <model> --output-format stream-json -p "$(cat '<prompt_file>')" 2>&1 | python3 lib/stream_view.py --role <role> --log <log_file>`
    - `--no-yolo` 전달 시 `AGY_WORKER_FLAGS` 생략.
-2. **완료·실패 마커 (즉시 대기 해제)**:
-   - 공통 대기 접두사: `<<<HANDOFF:<role>:<task-id>:`
-   - 성공 마커: `<<<HANDOFF:<role>:<task-id>:DONE>>>` (`logs/<role>.exit` = `0`)
-   - 실패 마커: `<<<HANDOFF:<role>:<task-id>:BLOCKED>>>` (`logs/<role>.exit` = `1`)
-3. **이중 게이트 검증 (`wait`)**:
-   - `hc wait`가 공통 접두사를 감지한 즉시 `logs/<role>.exit` 확인 (0이 아니면 `.jsonl` 경로 안내 후 즉시 실패).
-   - 대상 아티팩트 파일 존재 및 비어 있지 않음(`-s`) 검증 후 `VERDICT: PASS|BLOCK` 추출.
+2. **순수 터미널 모니터링**:
+   - 화면 스냅샷/스크롤백 출력: `herdr-agy logs <role> --project <dir> --lines 80` (`hc read` 래퍼)
+   - 실시간 TTY 연결: `herdr-agy attach <role> --project <dir>` (`hc attach` 래퍼, `ctrl+\` 분리)
+3. **완료·실패 마커 및 이중 게이트 (`wait`)**:
+   - 공통 대기 접두사 `<<<HANDOFF:<role>:<task-id>:` 감지 즉시 `logs/<role>.exit` 및 아티팩트(`-s`) 검증.
 
 ---
 
-## 4. 트러블슈팅
+## 5. 트러블슈팅
 
 | 증상 | 원인 | 조치 |
 | :--- | :--- | :--- |
+| `herdr-agy doctor`에서 `hc` 누락 | `herdr-core` 미설치 또는 PATH 누락 | `brew install herdr` 실행 및 PATH 확인 |
 | `wait`가 즉시 실패하며 `.jsonl` 확인 안내 출력 | 워커 `agy`가 0이 아닌 코드로 종료 | `<project>/.herdr/runs/<task>/logs/<role>.jsonl` 마지막 `result`/에러 라인 확인 |
 | `hc wait` 타임아웃 발생 | 모델 응답 지연 | `--timeout 1200` (초 단위)으로 상향 후 `--from <stage>`로 재개 |
-| Human Gate 1에서 보류 후 재개 필요 | 사용자 `N` 선택 | `herdr-agy run --project <dir> --task <id> --from coding` 실행 |
-| `Active workspace already exists` 오류 | 이전 `workspace.json` 잔존 | `herdr-agy down --project <dir>` 실행 후 재바인딩 |
+| `Active workspace already exists` 오류 | 이전 `workspace.json` 잔존 | `herdr-agy down --project <dir>` 실행 후 재기동 |
